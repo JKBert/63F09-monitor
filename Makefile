@@ -25,7 +25,7 @@ build/testcon_%.img: build/crt0.o build/testcon.o console/console.ld tools/mkcon
 	$(OC) -O binary build/testcon_$*.elf build/testcon_$*.bin
 	python3 tools/mkconsole.py -a $(BASE) -l "test console" build/testcon_$*.bin $@
 
-build/monitor.elf: src/monitor.s src/nor.s src/xfer.s
+build/monitor.elf: src/monitor.s src/nor.s src/xfer.s src/settings.s
 	mkdir -p build
 	$(AS) -m63f09 -I src $< -o build/monitor.o
 	$(LD) -m m6809soc -Map build/monitor.map build/monitor.o -o $@
@@ -34,6 +34,7 @@ test: all
 	python3 tests/run_monitor.py
 	python3 tests/run_nor_monitor.py
 	python3 tests/run_console.py
+	python3 tests/run_settings.py
 
 clean:
 	rm -rf build

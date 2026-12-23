@@ -165,14 +165,12 @@ rt2:    tfr     b,e
         sta     POLLMODE
         sta     CCMASK
         lds     #STACK
-; ACIA0, its interrupt, then every interrupt
-        lda     #$03
-        sta     ACIA
-        clr     ACIA+2
-        lda     #BAUDDIV
-        sta     ACIA+3
-        lda     #RXCTRL
-        sta     ACIA
+; the settings (MRAM), then the ACIA0, its interrupt, then every interrupt
+        lbsr    set_load
+        lda     #1
+        sta     TXGUARD
+        clr     BRK
+        lbsr    acia_init
         eni
         lda     #P_ACIA
         sta     PIA0
@@ -232,6 +230,17 @@ nc_msg: ldx     #msg_nocons
         lbsr    puts
         lbra    prompt
 stay:   lbsr    getc            ; the character only meant "stay"
+        clr     TXGUARD
+        lda     BRK             ; a BREAK : the way out of wrong settings
+        beq     st_nobrk
+        lbsr    set_defaults
+        clr     FLOW
+        ldd     BAUD
+        std     ACIA+2
+        lbsr    acia_noflow
+        ldx     #msg_break
+        lbsr    puts
+st_nobrk:
         lda     PIA0
         bita    #LED_ERR
         bne     st_msg
@@ -250,6 +259,7 @@ rf1:    bra     rf1
 ; X : its chip.  The console starts in the mode of the monitor, through SWI3 : it does LDMD, then LDS, before any use of the
 ; stack.  X = the information block.
 handover:
+        clr     TXGUARD
         lda     #LED_MON+P_CONS
         sta     PIA0
         lda     #VERSION
@@ -259,8 +269,19 @@ handover:
         beq     ho1
         lda     #'B'
 ho1:    sta     INFO+1
-        ldd     #BAUDDIV
+        ldd     BAUD
         std     INFO+2
+        lda     FLOW
+        sta     INFO+20                 ; flags
+        lda     #1
+        sta     INFO+21                 ; select line of the MRAM
+        ldd     #ZONEA                  ; the zone of this console in the MRAM, and its size
+        cmpx    #NORA
+        beq     ho_z
+        ldd     #ZONEB
+ho_z:   std     INFO+22
+        ldd     #ZONESZ
+        std     INFO+24
         stx     INFO+4                  ; the chip
         ldd     #CHIP/65536
         std     INFO+8                  ; its size
@@ -276,6 +297,7 @@ ho1:    sta     INFO+1
         lda     INFO+1
         lbsr    putc
         lbsr    crlf
+        lbsr    tx_drain                ; the console may set the ACIA0 again
         ldx     #INFO
         swi3
 
@@ -362,10 +384,26 @@ sv_version:
         rts
 
 putc:   pshs    a
+        lda     TXGUARD
+        bne     pc3
 pc1:    lda     ACIA
         bita    #$02
         beq     pc1
-        puls    a
+        bra     pc2
+; at the start : CTS may never come (nothing on the line), after a while the flow control is dropped
+pc3:    pshs    x
+        ldx     #$00040000
+pc4:    lda     ACIA
+        bita    #$02
+        bne     pc5
+        leax    -1,x
+        bne     pc4
+        lbsr    acia_noflow
+        clr     TXGUARD
+        puls    x
+        bra     pc1
+pc5:    puls    x
+pc2:    puls    a
         sta     ACIA+1
         rts
 
@@ -409,7 +447,11 @@ gc1:    pshs    b,x
         abx
         lda     ,x
         inc     RXTAIL
-        puls    b,x
+        ldb     AFEON           ; there is room again : the interrupt that a full buffer had cut
+        beq     gc2
+        ldb     #RXCTRL
+        stb     ACIA
+gc2:    puls    b,x
         rts
 
 ; Z set when the next character received is Ctrl-C, which is then taken
@@ -497,11 +539,27 @@ h_acia0:
         lda     ACIA
         bita    #$01
         beq     ha9
-        ldx     #RXBUF
+        ldb     RXHEAD          ; buffer full with RTS/CTS : the character stays in the FIFO, RTS_n rises
+        incb
+        cmpb    RXTAIL
+        bne     ha1
+        ldb     AFEON
+        beq     ha1
+        ldb     #POLLCTRL
+        stb     ACIA
+        bra     ha9
+ha1:    ldx     #RXBUF
         ldb     RXHEAD
         abx
+        tfr     a,b             ; the status
         lda     ACIA+1
         sta     ,x
+        bne     ha2
+        bitb    #$10            ; a framing error on a null character : BREAK
+        beq     ha2
+        ldb     #1
+        stb     BRK
+ha2:    ldb     RXHEAD
         incb
         cmpb    RXTAIL
         beq     ha9
@@ -974,12 +1032,18 @@ commands:
         command n_nor, c_nor, 0
         command n_rx, c_rx, 0
         command n_link, c_link, 0
+        command n_show, c_show, 0
+        command n_set, c_set, 0
+        command n_params, c_params, 0
         command n_boot, c_boot, 0
         command n_ls, c_ls, 0
         command n_reset, c_reset, 0
         .long   0
 
 n_boot:  .asciz "boot"
+n_show:  .asciz "show"
+n_set:   .asciz "set"
+n_params: .asciz "params"
 n_help:  .asciz "help"
 n_qm:    .asciz "?"
 n_d:     .asciz "d"
@@ -1022,13 +1086,14 @@ msg_divzero: .asciz ": division by zero or page fault\r\n"
 msg_masked:  .asciz "\r\nEIRQ masked, ACIA0 polled until reset\r\n"
 msg_help:    .ascii "d adr [n]           dump (Ctrl-C stops)\r\nrb|rw|rl|rq adr     one access of 1, 2, 4 or 8 bytes\r\n"
              .ascii "wb|ww|wl|wq adr v   write\r\nf adr n byte        fill\r\nc src dst n         copy (no overlap)\r\n"
-             .asciz "cmp src dst n       compare\r\ncrc adr n           CRC-32\r\nbac                 cores\r\ng [adr]             go\r\n"
+             .ascii "cmp src dst n       compare\r\ncrc adr n           CRC-32\r\nbac                 cores\r\ng [adr]             go\r\n"
              .ascii "win [n base mask attr]  AMC windows\r\nls                  load S-records\r\nrx adr              XMODEM into memory\r\n"
              .ascii "nor info|check      chips and consoles\r\nnor erase adr n     erase sectors\r\nnor prog adr src n  program from RAM\r\n"
-             .asciz "nor flash           write the inactive console (XMODEM)\r\nlink [on|off]       companion link (DDR4)\r\nboot [A|B]          start a console\r\nreset\r\n"
+             .asciz "nor flash           write the inactive console (XMODEM)\r\nlink [on|off]       companion link (DDR4)\r\nboot [A|B]          start a console\r\nshow                settings\r\nset baud n          (at the next start)\r\nset flow rtscts|none\r\nparams erase|copy   parameters of the consoles (MRAM)\r\nreset\r\n"
 
         .include "nor.s"
         .include "xfer.s"
+        .include "settings.s"
 
         .section .vectors,"a"
         .irp    n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30

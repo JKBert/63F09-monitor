@@ -1,0 +1,436 @@
+; settings.s : the MRAM (MR25H256A, 32 KiB, SPI 63F52), its three zones, the settings of the monitor, flow control of the ACIA0.
+;   $0000-$0FFF  monitor : "MON1", baud divisor (2), flags (bit 0 : RTS/CTS), 0, CRC-32 of these 8 bytes
+;   $1000-$47FF  parameters of console A ; $4800-$7FFF parameters of console B (their content belongs to the console)
+; The MRAM sleeps between two uses : whoever uses it wakes it first (WAKE, then 400 us).
+; Copyright (C) 2026 Dr. BERTRAND Joel, Claude
+
+SPI       = $FFFEC000           ; +0 data, +1 status (bit 7 DR) / control (bit 0 DIV), +2 SS15-8, +3 SS7-0
+SPIDIV    = 9                   ; SCK = PERCLK / (2 x 10) = 20 MHz
+MRSEL     = $FFFD               ; the MRAM is selected by SS1
+ZONEA     = $1000
+ZONEB     = $4800
+ZONESZ    = $3800
+F_RTSCTS  = $01
+
+BAUD      = $FFFCF1D2           ; 2 : divisor in use at the next start
+FLOW      = $FFFCF1D4           ; 1 : flags
+SVALID    = $FFFCF1D5           ; 1 : the settings come from the MRAM
+TXGUARD   = $FFFCF1D6           ; 1 : putc does not wait for ever (start)
+BRK       = $FFFCF1D7           ; 1 : a BREAK has been received
+MADR      = $FFFCF1D8           ; 2
+AFEON     = $FFFCF1DA           ; 1 : RTS/CTS in use
+
+; ---------------------------------------------------------------- SPI and MRAM
+spi_init:
+        ldd     #$FFFF
+        std     SPI+2
+        lda     #$01            ; DIV : the next accesses of +0 and +1 are the divisor
+        sta     SPI+1
+        clr     SPI
+        lda     #SPIDIV
+        sta     SPI+1
+        lda     SPI             ; nothing received yet
+        rts
+
+; A : sent ; A : received
+spi_x:  pshs    b
+        sta     SPI
+sx1:    ldb     SPI+1
+        bpl     sx1
+        lda     SPI
+        puls    b,pc
+
+mr_sel: pshs    d
+        ldd     #MRSEL
+        std     SPI+2
+        puls    d,pc
+mr_end: pshs    d
+        ldd     #$FFFF
+        std     SPI+2
+        puls    d,pc
+
+; at least 400 us : B of the BAC is the frequency of the cores in MHz, one turn takes 2 cycles or more
+mr_delay:
+        pshs    d,x
+        ldb     BAC+31
+        ldx     #0
+        abx
+md1:    ldb     #200
+md2:    decb
+        bne     md2
+        leax    -1,x
+        bne     md1
+        puls    d,x,pc
+
+mr_one: lbsr    mr_sel          ; A : a command alone
+        bsr     spi_x
+        bra     mr_end
+mr_wake:                        ; (no register changed)
+        pshs    a
+        lbsr    mr_delay        ; tPU, after a power up
+        lda     #$AB
+        bsr     mr_one
+        lbsr    mr_delay        ; tRDP
+        puls    a,pc
+mr_sleep:
+        pshs    a
+        lda     #$B9
+        bsr     mr_one
+        puls    a,pc
+
+; A : command, then the address MADR
+mr_head:
+        lbsr    mr_sel
+        lbsr    spi_x
+        lda     MADR
+        lbsr    spi_x
+        lda     MADR+1
+        lbra    spi_x
+
+; D : address in the MRAM, X : in the RAM, Y : bytes (not 0) ; X and Y move
+mr_read:
+        std     MADR
+        lda     #$03
+        bsr     mr_head
+mr1:    clra
+        lbsr    spi_x
+        sta     ,x+
+        leay    -1,y
+        bne     mr1
+        bra     mr_end
+mr_write:
+        std     MADR
+        lda     #$06            ; write enable
+        lbsr    mr_one
+        lda     #$02
+        bsr     mr_head
+mw1:    lda     ,x+
+        lbsr    spi_x
+        leay    -1,y
+        bne     mw1
+        bra     mr_end
+
+; ---------------------------------------------------------------- settings of the monitor
+set_defaults:
+        ldd     #BAUDDIV
+        std     BAUD
+        lda     #F_RTSCTS
+        sta     FLOW
+        clr     SVALID
+        rts
+
+set_load:
+        bsr     set_defaults
+        lbsr    spi_init
+        lbsr    mr_wake
+        ldd     #0
+        ldx     #XBUF
+        ldy     #12
+        lbsr    mr_read
+        lbsr    mr_sleep
+        ldx     #mr_magic
+        ldy     #XBUF
+        ldb     #4
+sl1:    lda     ,x+
+        cmpa    ,y+
+        bne     sl9
+        decb
+        bne     sl1
+        lbsr    crc_init
+        ldx     #XBUF
+        ldy     #8
+        lbsr    crc_add
+        lbsr    crc_end
+        ldx     CRC
+        cmpx    XBUF+8
+        bne     sl9
+        ldd     XBUF+4
+        std     BAUD
+        lda     XBUF+6
+        sta     FLOW
+        inc     SVALID
+sl9:    rts
+
+set_save:
+        ldx     mr_magic
+        stx     XBUF
+        ldd     BAUD
+        std     XBUF+4
+        lda     FLOW
+        sta     XBUF+6
+        clr     XBUF+7
+        lbsr    crc_init
+        ldx     #XBUF
+        ldy     #8
+        lbsr    crc_add
+        lbsr    crc_end
+        ldx     CRC
+        stx     XBUF+8
+        lbsr    mr_wake
+        ldd     #0
+        ldx     #XBUF
+        ldy     #12
+        lbsr    mr_write
+        lbsr    mr_sleep
+        lda     #1
+        sta     SVALID
+        rts
+
+; ---------------------------------------------------------------- the ACIA0
+; The FIFOs are always on : TDRE then does not depend on CTS.  RTS/CTS (AFE) when asked for and CTS is active now.
+acia_init:
+        lda     #$03
+        sta     ACIA
+        ldd     BAUD
+        std     ACIA+2
+        lda     #RXCTRL
+        sta     ACIA
+        clr     AFEON
+        lda     #$19            ; FEN, the FIFOs emptied
+        sta     ACIA+8
+        lda     FLOW
+        bita    #F_RTSCTS
+        beq     ai9
+        lda     ACIA
+        bita    #$08            ; CTS_n high : no handshake on this line
+        bne     ai9
+        lda     #$03            ; FEN, AFE
+        sta     ACIA+8
+        inc     AFEON
+ai9:    rts
+
+; waits for the transmit FIFO and the transmitter to be empty, not for ever (CTS may hold them)
+tx_drain:
+        ldx     #$00100000
+td1:    lda     ACIA+14         ; FSTAT
+        bita    #$08
+        bne     td9
+        leax    -1,x
+        bne     td1
+td9:    rts
+
+acia_noflow:
+        lda     #$01
+        sta     ACIA+8
+        clr     AFEON
+        rts
+
+; ---------------------------------------------------------------- commands
+; the next word of the line is the string at U : PTR moves past it, Z set
+argword: pshs    a,x,u
+        ldx     PTR
+        lbsr    skip
+wo1:    lda     ,u+
+        beq     wo2
+        cmpa    ,x+
+        beq     wo1
+        bra     wo9
+wo2:    lda     ,x
+        beq     wo3
+        cmpa    #' '
+        bne     wo9
+wo3:    stx     PTR
+        orcc    #$04
+        puls    a,x,u,pc
+wo9:    andcc   #$FB
+        puls    a,x,u,pc
+
+c_show: ldx     #msg_baud
+        lbsr    puts
+        ldy     #bauds
+sh_b1:  ldx     ,y
+        beq     sh_b3           ; a divisor that is not in the table
+        ldd     4,y
+        cmpd    BAUD
+        beq     sh_b2
+        leay    6,y
+        bra     sh_b1
+sh_b3:  lda     BAUD
+        lbsr    phex2
+        lda     BAUD+1
+        lbsr    phex2
+        bra     sh_b4
+sh_b2:  lbsr    puts
+sh_b4:  ldx     #msg_flownone
+        lda     FLOW
+        bita    #F_RTSCTS
+        beq     sh_f1
+        ldx     #msg_flowrts
+sh_f1:  lbsr    puts
+        ldx     #msg_saved
+        lda     SVALID
+        bne     sh_s1
+        ldx     #msg_default
+sh_s1:  lbsr    puts
+        ldx     #msg_line
+        lda     AFEON
+        beq     sh_l1
+        ldx     #msg_lineflow
+sh_l1:  lbra    puts
+
+c_set:  ldu     #n_baud
+        bsr     argword
+        beq     se_baud
+        ldu     #n_flow
+        lbsr    argword
+        beq     se_flow
+se_bad: ldx     #msg_setarg
+        lbra    puts
+se_baud:
+        ldy     #bauds
+se1:    ldu     ,y
+        beq     se_bad
+        lbsr    argword
+        beq     se2
+        leay    6,y
+        bra     se1
+se2:    ldd     4,y
+        std     BAUD
+        bra     se_save
+se_flow:
+        ldu     #n_rtscts
+        lbsr    argword
+        bne     se3
+        lda     #F_RTSCTS
+        bra     se4
+se3:    ldu     #n_none
+        lbsr    argword
+        bne     se_bad
+        clra
+se4:    sta     FLOW
+se_save:
+        lbsr    set_save
+        lbsr    c_show
+        ldx     #msg_next
+        lbra    puts
+
+; D : the zone named by the next word (a or b) ; carry set : none
+zone:   ldu     #n_a
+        lbsr    argword
+        bne     zo1
+        ldd     #ZONEA
+        andcc   #$FE
+        rts
+zo1:    ldu     #n_b
+        lbsr    argword
+        bne     zo2
+        ldd     #ZONEB
+        andcc   #$FE
+        rts
+zo2:    orcc    #$01
+        rts
+
+c_params:
+        ldu     #n_perase
+        lbsr    argword
+        beq     pa_erase
+        ldu     #n_copy
+        lbsr    argword
+        beq     pa_copy
+pa_bad: ldx     #msg_paramsarg
+        lbra    puts
+pa_erase:
+        bsr     zone
+        bcs     pa_bad
+        pshs    d
+        ldx     #XBUF
+        ldy     #1024
+        lda     #$FF
+pe1:    sta     ,x+
+        leay    -1,y
+        bne     pe1
+        puls    d
+        lbsr    mr_wake
+        ldu     #ZONESZ/1024
+pe2:    ldx     #XBUF
+        ldy     #1024
+        pshs    d
+        lbsr    mr_write
+        puls    d
+        addd    #1024
+        leau    -1,u
+        cmpu    #0
+        bne     pe2
+        bra     pa_done
+pa_copy:
+        bsr     zone
+        bcs     pa_bad
+        pshs    d               ; the source
+        lbsr    zone
+        bcs     pa_bad2
+        pshs    d
+        lbsr    mr_wake
+        ldu     #ZONESZ/1024
+pc_1:   ldd     2,s
+        ldx     #XBUF
+        ldy     #1024
+        lbsr    mr_read
+        ldd     ,s
+        ldx     #XBUF
+        ldy     #1024
+        lbsr    mr_write
+        ldd     2,s
+        addd    #1024
+        std     2,s
+        ldd     ,s
+        addd    #1024
+        std     ,s
+        leau    -1,u
+        cmpu    #0
+        bne     pc_1
+        leas    4,s
+pa_done:
+        lbsr    mr_sleep
+        ldx     #msg_done
+        lbra    puts
+pa_bad2:
+        leas    2,s
+        bra     pa_bad
+
+.macro  baudrate name, div
+        .long   n_\name
+        .word   \div
+.endm
+bauds:
+        baudrate 9600, 155
+        baudrate 19200, 77
+        baudrate 38400, 38
+        baudrate 57600, 25
+        baudrate 115200, 12
+        baudrate 250000, 5
+        baudrate 500000, 2
+        baudrate 750000, 1
+        baudrate 1500000, 0
+        .long   0
+        .word   0
+
+mr_magic:       .ascii "MON1"
+n_9600:         .asciz "9600"
+n_19200:        .asciz "19200"
+n_38400:        .asciz "38400"
+n_57600:        .asciz "57600"
+n_115200:       .asciz "115200"
+n_250000:       .asciz "250000"
+n_500000:       .asciz "500000"
+n_750000:       .asciz "750000"
+n_1500000:      .asciz "1500000"
+n_baud:         .asciz "baud"
+n_flow:         .asciz "flow"
+n_rtscts:       .asciz "rtscts"
+n_none:         .asciz "none"
+n_a:            .asciz "a"
+n_b:            .asciz "b"
+n_perase:        .asciz "erase"
+n_copy:         .asciz "copy"
+msg_baud:       .asciz "baud "
+msg_flowrts:    .asciz ", flow rtscts"
+msg_flownone:   .asciz ", flow none"
+msg_saved:      .asciz " (MRAM)\r\n"
+msg_default:    .asciz " (default)\r\n"
+msg_line:       .asciz "this session: no hardware flow control\r\n"
+msg_lineflow:   .asciz "this session: RTS/CTS\r\n"
+msg_next:       .asciz "saved, used from the next start\r\n"
+msg_setarg:     .asciz "set baud 9600..1500000 | set flow rtscts|none\r\n"
+msg_paramsarg:  .asciz "params erase a|b | params copy a|b a|b\r\n"
+msg_done:       .asciz "done\r\n"
+msg_break:      .asciz "BREAK: MRAM settings ignored, 115200, no flow control\r\n"

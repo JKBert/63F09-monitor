@@ -21,6 +21,7 @@ set cpu extbase=F00000000
 set cpu extmem=16
 set amc nor=F80000000:100000
 set amc norfile=$NOR
+set spi mramfile=$ROOT/build/mram.bin
 set comp enable
 load $ROOT/build/monitor.elf
 reset

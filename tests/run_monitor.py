@@ -3,7 +3,7 @@
 
   Copyright (C) 2026 Dr. BERTRAND Joël, Claude
 """
-import os, re, subprocess, sys, tempfile, time, zlib
+import os, re, select, subprocess, sys, tempfile, time, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -25,9 +25,21 @@ def run(keys, stop, extra='', after=''):
     ini = os.path.join(tmp, 's.ini')
     open(ini, 'w').write('load %s\n%sload %s\nreset\nexpect "%s"\nboot cpu\n%sshow time\nquit\n' % (svc, extra, MON, stop, after))
     t = time.time()
-    r = subprocess.run([SIM, ini], input=keys.encode(), capture_output=True, timeout=120)
+    # the keys only once the ACIA0 is set : what arrives before is lost, as on the board
+    p = subprocess.Popen([SIM, ini], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    log = b''
+    while keys and b'(2 s)' not in log:
+        data = os.read(p.stdout.fileno(), 4096) if select.select([p.stdout], [], [], 90)[0] else b''
+        if not data:
+            break
+        log += data
+    try:
+        log += p.communicate(keys.encode(), timeout=120)[0]
+    except subprocess.TimeoutExpired:
+        p.kill()
+        log += p.communicate()[0]
     print('    session : %.1f s' % (time.time() - t), flush=True)
-    out = r.stdout.decode('latin-1').replace('\r', '')
+    out = log.decode('latin-1').replace('\r', '')
     if verbose:
         print(out)
     return out
