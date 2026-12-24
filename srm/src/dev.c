@@ -194,8 +194,8 @@ static void sata_wr(unsigned p, unsigned r, uint32_t v)
     SATA_REG(p, r) = swap(v);
 }
 
-/* A command into BUFFER ; 0 : done without error. */
-static int sata_command(unsigned p, unsigned op, uint32_t lba, uint32_t count)
+/* A command with its data at the DDR4 address ; 0 : done without error. */
+static int sata_transfer(unsigned p, unsigned op, uint64_t lba, uint32_t count, uint32_t address)
 {
     uint32_t    n, irq = 0;
 
@@ -207,10 +207,10 @@ static int sata_command(unsigned p, unsigned op, uint32_t lba, uint32_t count)
 
     sata_wr(p, 0x03, 0x7F);
     sata_wr(p, 0x10, op);
-    sata_wr(p, 0x11, lba);
-    sata_wr(p, 0x12, 0);
+    sata_wr(p, 0x11, (uint32_t) lba);
+    sata_wr(p, 0x12, (uint32_t) (lba >> 32));
     sata_wr(p, 0x13, count);
-    sata_wr(p, 0x14, BUFFER);
+    sata_wr(p, 0x14, address);
     sata_wr(p, 0x16, 0);
     sata_wr(p, 0x15, 1);
 
@@ -228,6 +228,11 @@ static int sata_command(unsigned p, unsigned op, uint32_t lba, uint32_t count)
     }
 
     return (op <= 1 || (sata_rd(p, 0x08) & 0x01) == 0) ? 0 : -1;
+}
+
+static int sata_command(unsigned p, unsigned op, uint32_t lba, uint32_t count)
+{
+    return sata_transfer(p, op, lba, count, BUFFER);
 }
 
 /* A string of IDENTIFY : two characters by word, the first in the high byte ; trailing spaces cut. */
@@ -268,26 +273,26 @@ static void size_line(const char *name, uint64_t sectors, const char *what)
     }
 }
 
-/* The partitions of the disk : GPT, else the table of the MBR.  disk : "dka0" */
-static void partitions(unsigned p, const char *disk)
+/* The partitions of a disk : GPT, else the table of the MBR.  The function is called for each one (number, first sector, sectors,
+   type of the MBR or 0) until it returns non zero.  -1 : a GPT which cannot be read. */
+typedef int (*partition_fn)(unsigned number, uint64_t from, uint64_t sectors, unsigned type, void *context);
+
+static int partition_scan(unsigned p, partition_fn found, void *context)
 {
     const volatile uint8_t  *b = (const volatile uint8_t *) BUFFER;
-    char                    name[10];
-    uint32_t                size[4], entries, count, bytes, lba;
+    uint32_t                first[4], size[4], count, bytes, lba;
     uint8_t                 type[4];
-    unsigned                i, j, l = (unsigned) strlen(disk);
-
-    memcpy(name, disk, l);
-    name[l++] = '.';
+    unsigned                i, j;
 
     if(sata_command(p, 0, 0, 1) != 0 || b[510] != 0x55 || b[511] != 0xAA)
     {
-        return;
+        return 0;
     }
 
     for(i = 0; i < 4; i++)
     {
         type[i] = b[446 + 16 * i + 4];
+        first[i] = le32(b + 446 + 16 * i + 8);
         size[i] = le32(b + 446 + 16 * i + 12);
     }
 
@@ -295,42 +300,35 @@ static void partitions(unsigned p, const char *disk)
     {
         for(i = 0; i < 4; i++)
         {
-            if(type[i] != 0 && size[i] != 0)
+            /* a file system on the whole disk also ends by $55 $AA : its "table" is not one */
+            if(type[i] != 0 && size[i] != 0 && (b[446 + 16 * i] & 0x7F) == 0 && found(i, first[i], size[i], type[i], context) != 0)
             {
-                char what[] = "partition, type ??";
-
-                what[16] = "0123456789ABCDEF"[type[i] >> 4];
-                what[17] = "0123456789ABCDEF"[type[i] & 15];
-                name[l] = (char) ('0' + i);
-                name[l + 1] = '\0';
-                size_line(name, size[i], what);
+                break;
             }
         }
 
-        return;
+        return 0;
     }
 
     if(sata_command(p, 0, 1, 1) != 0 || memcmp((const void *) BUFFER, "EFI PART", 8) != 0)
     {
-        print("         bad GPT\n");
-        return;
+        return -1;
     }
 
-    entries = le32(b + 72);
+    lba = le32(b + 72);
     count = le32(b + 80);
     bytes = le32(b + 84);
 
     if(bytes < 128 || bytes > 512 || (512 % bytes) != 0 || le32(b + 76) != 0 || count > 128)
     {
-        print("         GPT not understood\n");
-        return;
+        return -1;
     }
 
-    for(i = 0, lba = entries; i < count; lba++)
+    for(i = 0; i < count; lba++)
     {
         if(sata_command(p, 0, lba, 1) != 0)
         {
-            return;
+            return -1;
         }
 
         for(j = 0; j < 512 / bytes && i < count; j++, i++)
@@ -347,24 +345,139 @@ static void partitions(unsigned p, const char *disk)
             {
                 uint64_t    from = le32(e + 32) | ((uint64_t) le32(e + 36) << 32);
                 uint64_t    to = le32(e + 40) | ((uint64_t) le32(e + 44) << 32);
-                unsigned    m = l;
 
-                if(i >= 100)
+                /* found() may use BUFFER : none does */
+                if(found(i, from, to - from + 1, 0, context) != 0)
                 {
-                    name[m++] = (char) ('0' + i / 100);
+                    return 0;
                 }
-
-                if(i >= 10)
-                {
-                    name[m++] = (char) ('0' + i / 10 % 10);
-                }
-
-                name[m++] = (char) ('0' + i % 10);
-                name[m] = '\0';
-                size_line(name, to - from + 1, "partition");
             }
         }
     }
+
+    return 0;
+}
+
+static int partition_line(unsigned number, uint64_t from, uint64_t sectors, unsigned type, void *context)
+{
+    char        name[10], what[] = "partition, type ??";
+    unsigned    l = (unsigned) strlen(context);
+
+    (void) from;
+    memcpy(name, context, l);
+    name[l++] = '.';
+
+    if(number >= 100)
+    {
+        name[l++] = (char) ('0' + number / 100);
+    }
+
+    if(number >= 10)
+    {
+        name[l++] = (char) ('0' + number / 10 % 10);
+    }
+
+    name[l++] = (char) ('0' + number % 10);
+    name[l] = '\0';
+
+    if(type == 0)
+    {
+        what[9] = '\0';
+    }
+    else
+    {
+        what[16] = "0123456789ABCDEF"[type >> 4];
+        what[17] = "0123456789ABCDEF"[type & 15];
+    }
+
+    size_line(name, sectors, what);
+    return 0;
+}
+
+struct wanted
+{
+    unsigned        number;
+    struct disk     *disk;
+    int             found;
+};
+
+static int partition_wanted(unsigned number, uint64_t from, uint64_t sectors, unsigned type, void *context)
+{
+    struct wanted   *w = context;
+
+    (void) type;
+
+    if(number != w->number)
+    {
+        return 0;
+    }
+
+    w->disk->start = from;
+    w->disk->sectors = sectors;
+    w->found = 1;
+    return 1;
+}
+
+/* "dka0" or "dka0.1" : the port, the first sector and the size.  0 : found ; else a message is printed. */
+int disk_open(const char *name, struct disk *d)
+{
+    const volatile uint8_t  *b = (const volatile uint8_t *) BUFFER;
+    struct wanted           w;
+
+    if(strncmp(name, "dka", 3) != 0 || name[3] < '0' || name[3] > '3' || (name[4] != '\0' && name[4] != '.'))
+    {
+        print("%s: not a disk (dka0, dka0.1 ...)\n", name);
+        return -1;
+    }
+
+    if(link_start() != 0)
+    {
+        print("no companion: the link does not come up\n");
+        return -1;
+    }
+
+    d->port = (unsigned) (name[3] - '0');
+
+    if(sata_rd(d->port, 0x00) != 0x63F98001UL || (sata_rd(d->port, 0x02) & 0x08) == 0 || sata_rd(d->port, 0x09) != 0x00000101UL
+            || sata_command(d->port, 2, 0, 0) != 0)
+    {
+        print("%s: no disk\n", name);
+        return -1;
+    }
+
+    d->start = 0;
+    d->sectors = le32(b + 200) | ((uint64_t) le32(b + 204) << 32);
+
+    if(name[4] == '.')
+    {
+        if(parse_dec(name + 5, &w.number) != 0)
+        {
+            print("%s: not a partition\n", name);
+            return -1;
+        }
+
+        w.disk = d;
+        w.found = 0;
+
+        if(partition_scan(d->port, partition_wanted, &w) != 0 || !w.found)
+        {
+            print("%s: no such partition\n", name);
+            return -1;
+        }
+    }
+
+    return 0;
+}
+
+/* count sectors from the sector lba of the volume to the DDR4 address */
+int disk_read(const struct disk *d, uint64_t lba, unsigned count, uint32_t address)
+{
+    if(lba + count > d->sectors || sata_transfer(d->port, 0, d->start + lba, count, address) != 0)
+    {
+        return -1;
+    }
+
+    return 0;
 }
 
 void show_devices(void)
@@ -410,7 +523,10 @@ void show_devices(void)
             identify_string(model, 27, 20);
             sectors = le32(b + 200) | ((uint64_t) le32(b + 204) << 32);
             size_line(name, sectors, model);
-            partitions(p, name);
+            if(partition_scan(p, partition_line, name) != 0)
+            {
+                print("         bad GPT\n");
+            }
         }
         else if(signature == 0xEB140101UL)
         {

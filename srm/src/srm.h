@@ -102,4 +102,17 @@ unsigned memory_size(void);                 /* DDR4 of the companion in MB, from
 void show_devices(void);
 void show_config(void);
 
+struct disk
+{
+    unsigned    port;
+    uint64_t    start, sectors;     /* of 512 bytes */
+};
+
+int disk_open(const char *name, struct disk *d);                                        /* "dka0", "dka0.1" ; 0 : done */
+int disk_read(const struct disk *d, uint64_t lba, unsigned count, uint32_t address);    /* to the DDR4 ; 0 : done */
+
+/* fs.c : the files of a disk */
+void list_files(int argc, char **argv);     /* ls [device] [path] */
+void type_file(int argc, char **argv);      /* cat [device] path */
+
 #endif

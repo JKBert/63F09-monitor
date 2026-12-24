@@ -4,7 +4,7 @@ CC   = $(BIN)/m6809-unknown-elf-gcc
 AS   = $(BIN)/m6809-unknown-elf-as
 OC   = $(BIN)/m6809-unknown-elf-objcopy
 CFLAGS = -Ibuild -m63f09hf -Os -ffreestanding -fomit-frame-pointer -Wall -Wextra
-OBJS = $(addprefix build/,crt0.o main.o io.o nvram.o rtc.o mem.o dev.o gfx.o kbd.o serial.o banner.o)
+OBJS = $(addprefix build/,crt0.o main.o io.o nvram.o rtc.o mem.o dev.o gfx.o kbd.o serial.o banner.o fs.o ods09.o fat.o)
 
 all: build/srm_a.img build/srm_b.img
 
@@ -14,7 +14,7 @@ build/logo.h: logo.png ../tools/mklogo.py
 
 build/gfx.o: build/logo.h
 
-build/%.o: src/%.c src/srm.h
+build/%.o: src/%.c src/srm.h src/fs.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -c $< -o $@
 

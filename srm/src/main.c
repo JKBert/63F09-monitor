@@ -8,10 +8,12 @@ const struct info *info;
 
 static void help(void)                          /* in the alphabetical order of the commands */
 {
-    print("clear variable                      back to its preset value\n"
+    print("cat [device] path                   show a text file\n"
+          "clear variable                      back to its preset value\n"
           "deposit [-b|-w|-l|-q] addr value    write memory\n"
           "examine [-b|-w|-l|-q] addr [count]  read memory (hexadecimal)\n"
           "help                                this list\n"
+          "ls [device] [path]                  list a directory (ODS/09, FAT)\n"
           "monitor                             ROM monitor (cont comes back)\n"
           "restart                             cold restart\n"
           "set console auto|graphics|acia0|acia1\n"
@@ -172,6 +174,8 @@ static const struct
 commands[] =
 {
     { "show",    show },
+    { "ls",      list_files },
+    { "cat",     type_file },
     { "set",     set },
     { "clear",   clear },
     { "examine", examine },
@@ -219,9 +223,29 @@ int main(const struct info *block)
 
             argv[argc++] = p;
 
-            while(*p != ' ' && *p != '\0')
             {
-                p++;
+                char    *to = p;                /* "..." : the spaces inside are kept */
+                int     quoted = 0;
+
+                while((*p != ' ' || quoted) && *p != '\0')
+                {
+                    if(*p == '"')
+                    {
+                        quoted = !quoted;
+                        p++;
+                    }
+                    else
+                    {
+                        *to++ = *p++;
+                    }
+                }
+
+                if(*p == ' ')
+                {
+                    p++;
+                }
+
+                *to = '\0';
             }
         }
 

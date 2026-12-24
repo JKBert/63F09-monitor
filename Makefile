@@ -46,6 +46,7 @@ test: all
 	python3 tests/run_video.py
 	python3 tests/run_return.py
 	python3 tests/run_srm.py
+	python3 tests/run_fs.py
 
 clean:
 	rm -rf build srm/build
