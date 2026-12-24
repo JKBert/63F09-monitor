@@ -147,6 +147,17 @@ pat = bytes.fromhex('A1B2C3D4') * 16
 has('CRC', 'cp crc 2000 40', rb'\n%08X\n' % zlib.crc32(pat), b)
 has('memtest', 'cp memtest 3000 100', rb'\n00000000 words in error\n', b)
 has('register of the companion', 'cp rl E00078000', rb'\n[0-9A-F]{8}\n', b)
+has('link, in reset', 'cp link', rb'flags 00.*\nthe link is held in reset', b)
+b.cmd('link on')
+has('link, sound', 'cp link', rb'flags 3B, locked in the SoC 0F, locked in the companion 1F\nSoC to companion: all lanes locked\ncompanion to SoC: all lanes locked', b)
+for fault, pat in (('A', rb'SoC to companion: failed lanes: A\ncompanion to SoC: unknown'),
+                   ('OUT2', rb'SoC to companion: failed lanes: D_out2\n'),
+                   ('IN3', rb'companion to SoC: failed lanes: D_in3\n')):
+    f = start('set comp enable\nset comp fault=%s\n' % fault)
+    f.cmd('link on')
+    has('link, pair ' + fault, 'cp link', pat, f)
+    f.close()
+b.cmd('link off')
 has('reset', 'cp reset 0', rb'^cp reset 0\n63F09> $', b)
 has('usage', 'cp', rb'syntax error', b)
 # S-records to the companion

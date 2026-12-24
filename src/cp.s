@@ -3,7 +3,7 @@
 ;
 ;   Copyright (C) 2026 Dr. BERTRAND Joël, Claude
 ;
-; cp info | rb|rw|rl|rq adr | wb|ww|wl|wq adr v | d adr [n] | f adr n pattern | crc adr n | memtest adr n | ls | rx adr | reset [mask]
+; cp info | link | rb|rw|rl|rq adr | wb|ww|wl|wq adr v | d adr [n] | f adr n pattern | crc adr n | memtest adr n | ls | rx adr | reset [mask]
 ; adr : 36 bits of the space of the companion (DDR4, registers).  Polled, no interrupt.  Ctrl-C ends a wait.
 
 ACIA1     = $FFFEE004
@@ -28,6 +28,7 @@ OP_FILL   = 3
 OP_CRC    = 4
 OP_MEM    = 5
 OP_RESET  = 6
+OP_LINK   = 7
 
 ; ---------------------------------------------------------------- the ACIA1
 ; to the companion side, 1.5 Mbaud, FIFOs, RTS/CTS
@@ -287,6 +288,103 @@ in1:    ldx     #msg_cpinfo     ; "63CP" version, MAXLEN, STATUS_IN
         lbsr    phexn
         lbsr    crlf
         lbra    c_link
+
+; cp link : the lanes of the link as the companion sees them, and as the SoC reports them to it (byte b5 of its control
+; frames), then the link seen from the SoC.  Data : flags (0 frame of the SoC seen, 1 trained, 2 failed, 3 clock, 4 RST_n
+; high, 5 up), lanes of D_in locked in the SoC (bits 0-3), lanes locked in the companion (0 A, 1-4 D_out), 0.
+cp_lstat:
+        clrd
+        std     CPADR+2
+        std     CPADR+4
+        std     CPADR+6
+        ldw     #0
+        lda     #OP_LINK
+        lbsr    cp_xact
+        bcc     lq1
+        lbsr    cp_why
+        lbra    c_link
+lq1:    ldx     #msg_clflags
+        lbsr    puts
+        lda     CPBUF+4
+        lbsr    phex2
+        ldx     #msg_clsoc
+        lbsr    puts
+        lda     CPBUF+5
+        lbsr    phex2
+        ldx     #msg_clown
+        lbsr    puts
+        lda     CPBUF+6
+        lbsr    phex2
+        lbsr    crlf
+        lda     CPBUF+4
+        bita    #$10
+        bne     lq2
+        ldx     #msg_clrst
+        lbsr    puts
+        lbra    c_link
+lq2:    bita    #$08
+        bne     lq3
+        ldx     #msg_clnoclk
+        lbsr    puts
+        lbra    c_link
+; SoC to companion
+lq3:    ldx     #msg_clout
+        lbsr    puts
+        ldb     CPBUF+6
+        comb
+        andb    #$1F            ; the lanes that failed
+        bne     lq4
+        ldx     #msg_clall
+        lbsr    puts
+        bra     lq6
+lq4:    ldx     #msg_clfail
+        lbsr    puts
+        bitb    #$01
+        beq     lq5
+        ldx     #msg_cla
+        lbsr    puts
+lq5:    lsrb
+        ldx     #msg_cldout
+        lbsr    cl_lanes
+        lbsr    crlf
+; companion to SoC
+lq6:    ldx     #msg_clin
+        lbsr    puts
+        lda     CPBUF+4
+        bita    #$01
+        bne     lq7
+        ldx     #msg_clnofr
+        bra     lq9
+lq7:    ldb     CPBUF+5
+        andb    #$0F
+        bne     lq8
+        ldx     #msg_clnone
+        bra     lq9
+lq8:    ldx     #msg_clall
+        eorb    #$0F            ; the lanes that failed
+        beq     lq9
+        ldx     #msg_clfail
+        lbsr    puts
+        ldx     #msg_cldin
+        bsr     cl_lanes
+        lbsr    crlf
+        lbra    c_link
+lq9:    lbsr    puts
+        lbra    c_link
+
+; prints X followed by n for every bit n (0-3) set in B
+cl_lanes:
+        lda     #'0'
+cl1:    lsrb
+        bcc     cl2
+        pshs    x
+        lbsr    puts
+        lbsr    putc
+        puls    x
+cl2:    inca
+        cmpa    #'4'
+        bne     cl1
+        rts
 
 cp_read:
         bsr     cp_adr
@@ -550,6 +648,7 @@ rc9:    rts
 .endm
 cp_cmds:
         cpcmd   n_info, cp_info, 0
+        cpcmd   n_link, cp_lstat, 0
         cpcmd   n_rb, cp_read, 1
         cpcmd   n_rw, cp_read, 2
         cpcmd   n_rl, cp_read, 4
@@ -568,6 +667,20 @@ cp_cmds:
         .long   0
 n_cp:        .asciz "cp"
 n_memtest:   .asciz "memtest"
+msg_clflags: .asciz "companion link: flags "
+msg_clsoc:   .asciz ", locked in the SoC "
+msg_clown:   .asciz ", locked in the companion "
+msg_clrst:   .asciz "the link is held in reset (link on)\r\n"
+msg_clnoclk: .asciz "SoC to companion: no clock\r\n"
+msg_clout:   .asciz "SoC to companion: "
+msg_clin:    .asciz "companion to SoC: "
+msg_clall:   .asciz "all lanes locked\r\n"
+msg_clfail:  .asciz "failed lanes:"
+msg_cla:     .asciz " A"
+msg_cldout:  .asciz " D_out"
+msg_cldin:   .asciz " D_in"
+msg_clnofr:  .asciz "unknown, no control frame from the SoC\r\n"
+msg_clnone:  .asciz "no lane locked (no clock, or a SoC without this report)\r\n"
 msg_cpnone:  .asciz "the companion does not answer\r\n"
 msg_cpbad:   .asciz "wrong response of the companion\r\n"
 msg_cpst:    .asciz "refused by the companion, status "

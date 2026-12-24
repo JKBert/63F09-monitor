@@ -292,6 +292,11 @@ ho_z:   std     INFO+22
         stx     ENTREE_CONSOLE          ; the hook of SWI3
         ldx     #RAM4K
         stx     INFO+16                 ; the RAM of the monitor, to leave alone
+        lbsr    vid_load                ; the screen asked for by set video, 0 : auto
+        ldd     VIDW
+        std     INFO+26
+        ldd     VIDH
+        std     INFO+28
         ldx     #msg_booting
         lbsr    puts
         lda     INFO+1
@@ -1149,7 +1154,7 @@ msg_help:    .ascii "d adr [n]           dump (Ctrl-C stops)\r\nrb|rw|rl|rq adr 
              .ascii "cmp src dst n       compare\r\ncrc adr n           CRC-32\r\nbac                 cores\r\ng [adr]             go\r\n"
              .ascii "win [n base mask attr]  AMC windows\r\nls                  load S-records\r\nrx adr              XMODEM into memory\r\n"
              .ascii "nor info|check      chips and consoles\r\nnor erase adr n     erase sectors\r\nnor prog adr src n  program from RAM\r\n"
-             .asciz "nor flash           write the inactive console (XMODEM)\r\nlink [on|off]       companion link (DDR4)\r\nboot [A|B]          start a console\r\nshow                settings\r\nset baud n          (at the next start)\r\nset flow rtscts|none\r\nparams erase|copy   parameters of the consoles (MRAM)\r\ncp info|rb..wq|d|f|crc|memtest|ls|rx|reset   the companion, through the ACIA1\r\nspd                 DDR4 modules (TWI)\r\nreset\r\n"
+             .asciz "nor flash           write the inactive console (XMODEM)\r\nlink [on|off]       companion link (DDR4)\r\nboot [A|B]          start a console\r\nshow                settings\r\nset baud n          (at the next start)\r\nset flow rtscts|none\r\nset mac soc|cp addr\r\nset video WxH|auto\r\nparams erase|copy   parameters of the consoles (MRAM)\r\ncp info|link|rb..wq|d|f|crc|memtest|ls|rx|reset   the companion, through the ACIA1\r\nspd                 DDR4 modules (TWI)\r\nreset\r\n"
 
         .include "nor.s"
         .include "xfer.s"

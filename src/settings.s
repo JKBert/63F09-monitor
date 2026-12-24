@@ -2,6 +2,8 @@
 ;   $0000-$0FFF  monitor : "MON1", baud divisor (2), flags (bit 0 : RTS/CTS), 0, CRC-32 of these 8 bytes
 ;   $0100        board : "MAC1", MAC address of the Ethernet of the SoC (6), of the companion (6), CRC-32 of these 16
 ;                bytes ; all zero : not set.  A property of the board : the monitor keeps it, both consoles read it
+;   $0140        board : "VID1", width (2), height (2) of the screen, CRC-32 of these 8 bytes ; zero or wrong : auto (the
+;                console asks the screen).  set video WxH|auto ; handed to the console in the information block
 ;   $1000-$47FF  parameters of console A ; $4800-$7FFF parameters of console B (their content belongs to the console)
 ; The MRAM sleeps between two uses : whoever uses it wakes it first (WAKE, then 400 us).
 ; Copyright (C) 2026 Dr. BERTRAND Joel, Claude
@@ -14,6 +16,9 @@ ZONEB     = $4800
 ZONESZ    = $3800
 F_RTSCTS  = $01
 MACAT     = $0100
+VIDAT     = $0140
+VIDW      = $FFFCF748           ; 2 : width asked for, 0 : auto
+VIDH      = $FFFCF74A           ; 2 : height
 
 BAUD      = $FFFCF1D2           ; 2 : divisor in use at the next start
 FLOW      = $FFFCF1D4           ; 1 : flags
@@ -223,6 +228,100 @@ mac_save:
         lbsr    mr_write
         lbra    mr_sleep
 
+; ---------------------------------------------------------------- video mode of the board
+; VIDW, VIDH : from the record of the MRAM, 0 when it is blank or wrong
+vid_load:
+        lbsr    spi_init
+        lbsr    mr_wake
+        ldd     #VIDAT
+        ldx     #XBUF
+        ldy     #12
+        lbsr    mr_read
+        lbsr    mr_sleep
+        clrd
+        std     VIDW
+        std     VIDH
+        ldx     XBUF
+        cmpx    vid_magic
+        bne     vl9
+        lbsr    vid_crc
+        ldx     CRC
+        cmpx    XBUF+8
+        bne     vl9
+        ldd     XBUF+4
+        std     VIDW
+        ldd     XBUF+6
+        std     VIDH
+vl9:    rts
+vid_crc:
+        lbsr    crc_init
+        ldx     #XBUF
+        ldy     #8
+        lbsr    crc_add
+        lbra    crc_end
+
+vid_save:
+        ldx     vid_magic
+        stx     XBUF
+        ldd     VIDW
+        std     XBUF+4
+        ldd     VIDH
+        std     XBUF+6
+        lbsr    vid_crc
+        ldx     CRC
+        stx     XBUF+8
+        lbsr    mr_wake
+        ldd     #VIDAT
+        ldx     #XBUF
+        ldy     #12
+        lbsr    mr_write
+        lbra    mr_sleep
+
+; "video WxH" or "video auto"
+vid_show:
+        lbsr    vid_load
+        ldx     #msg_video
+        lbsr    puts
+        ldy     #videos
+vs1:    ldx     ,y
+        beq     vs3
+        ldd     4,y
+        cmpd    VIDW
+        bne     vs2
+        ldd     6,y
+        cmpd    VIDH
+        beq     vs4
+vs2:    leay    8,y
+        bra     vs1
+vs3:    ldx     #n_auto
+vs4:    lbsr    puts
+        lbra    crlf
+
+; set video WxH|auto : the modes that the consoles know (tools/gen_video_modes.py of the companion)
+se_video:
+        ldy     #videos
+sv1:    ldu     ,y
+        beq     sv3
+        lbsr    argword
+        beq     sv2
+        leay    8,y
+        bra     sv1
+sv2:    ldd     4,y
+        std     VIDW
+        ldd     6,y
+        std     VIDH
+        bra     sv4
+sv3:    ldu     #n_auto
+        lbsr    argword
+        bne     sv_no
+        clrd
+        std     VIDW
+        std     VIDH
+sv4:    lbsr    vid_save
+        lbra    vid_show
+sv_no:  ldx     #msg_vidarg
+        lbra    puts
+
 ; a digit at X (which moves) into A ; carry set : not one
 hexd:   lda     ,x+
         suba    #'0'
@@ -297,7 +396,8 @@ mac_show:
         lbsr    mac_line
         ldu     #XBUF+10
         ldx     #msg_maccp
-        lbra    mac_line
+        lbsr    mac_line
+        lbra    vid_show
 
 ; set mac soc|cp hh:hh:hh:hh:hh:hh
 se_mac: ldu     #n_msoc
@@ -431,6 +531,9 @@ sh_l1:  lbsr    puts
 c_set:  ldu     #n_mac
         lbsr    argword
         lbeq    se_mac
+        ldu     #n_video
+        lbsr    argword
+        lbeq    se_video
         ldu     #n_baud
         bsr     argword
         beq     se_baud
@@ -569,6 +672,33 @@ bauds:
 
 mr_magic:       .ascii "MON1"
 mac_magic:      .ascii "MAC1"
+vid_magic:      .ascii "VID1"
+        .macro  videomode w, h
+        .long   n_\w\()x\h
+        .word   \w, \h
+        .endm
+videos:
+        videomode 640, 480
+        videomode 800, 600
+        videomode 1024, 768
+        videomode 1280, 720
+        videomode 1280, 1024
+        videomode 1600, 1200
+        videomode 1920, 1080
+        videomode 1920, 1200
+        .long   0
+n_640x480:      .asciz "640x480"
+n_800x600:      .asciz "800x600"
+n_1024x768:     .asciz "1024x768"
+n_1280x720:     .asciz "1280x720"
+n_1280x1024:    .asciz "1280x1024"
+n_1600x1200:    .asciz "1600x1200"
+n_1920x1080:    .asciz "1920x1080"
+n_1920x1200:    .asciz "1920x1200"
+n_video:        .asciz "video"
+n_auto:         .asciz "auto"
+msg_video:      .asciz "video "
+msg_vidarg:     .asciz "set video auto|640x480|800x600|1024x768|1280x720|1280x1024|1600x1200|1920x1080|1920x1200\r\n"
 n_mac:          .asciz "mac"
 n_msoc:         .asciz "soc"
 n_mcp:          .asciz "cp"
@@ -601,7 +731,7 @@ msg_default:    .asciz " (default)\r\n"
 msg_line:       .asciz "this session: no hardware flow control\r\n"
 msg_lineflow:   .asciz "this session: RTS/CTS\r\n"
 msg_next:       .asciz "saved, used from the next start\r\n"
-msg_setarg:     .asciz "set baud 9600..1500000 | set flow rtscts|none | set mac soc|cp address\r\n"
+msg_setarg:     .asciz "set baud 9600..1500000 | set flow rtscts|none | set mac soc|cp address | set video mode|auto\r\n"
 msg_paramsarg:  .asciz "params erase a|b | params copy a|b a|b\r\n"
 msg_done:       .asciz "done\r\n"
 msg_break:      .asciz "BREAK: MRAM settings ignored, 115200, no flow control\r\n"

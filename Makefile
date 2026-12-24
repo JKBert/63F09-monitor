@@ -13,7 +13,7 @@ build/crt0.o: console/crt0.s
 	mkdir -p build
 	$(AS) -m63f09 $< -o $@
 
-build/testcon.o: console/testcon.c console/gallant.h
+build/testcon.o: console/testcon.c console/gallant.h console/video_modes.h
 	mkdir -p build
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -37,6 +37,7 @@ test: all
 	python3 tests/run_settings.py
 	python3 tests/run_cp.py
 	python3 tests/run_spd.py
+	python3 tests/run_video.py
 
 clean:
 	rm -rf build
