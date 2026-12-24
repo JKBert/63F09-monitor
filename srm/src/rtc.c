@@ -48,6 +48,14 @@ static void rtc_access(uint8_t mode, uint8_t a, uint8_t *p, unsigned n)
 
 static const char *const days[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
 
+uint8_t rtc_seconds(void)
+{
+    uint8_t s;
+
+    rtc_access(0x90, 0, &s, 1);
+    return s;
+}
+
 void show_date(void)
 {
     uint8_t     r[7], flags;

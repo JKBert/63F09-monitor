@@ -91,6 +91,7 @@ void flash_console(int argc, char **argv);   /* flash [device] file : the other 
 
 /* rtc.c */
 void show_date(void);
+uint8_t rtc_seconds(void);                  /* the register, BCD */
 int set_date(const char *day, const char *time);
 
 /* mem.c */

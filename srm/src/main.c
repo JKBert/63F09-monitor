@@ -192,6 +192,46 @@ commands[] =
     { "restart", restart },
 };
 
+#define AUTO_DELAY      5                       /* seconds */
+
+/* set auto_action boot : the console boots by itself, unless Ctrl-C is typed in time */
+static void auto_boot(void)
+{
+    static char     name[] = "boot";
+    static char     *argv[] = { name };
+    unsigned        left = AUTO_DELAY;
+    uint32_t        n;
+    uint8_t         last, now;
+
+    if(strcmp(get_variable("auto_action"), "boot") != 0)
+    {
+        return;
+    }
+
+    print("boot in %u s (Ctrl-C to stop)\n", AUTO_DELAY);
+    last = rtc_seconds();
+
+    for(n = 0; left > 0 && n < 0x100000UL; n++)         /* a clock which stands still does not hold the console */
+    {
+        if(interrupted())
+        {
+            print("stopped\n");
+            return;
+        }
+
+        now = rtc_seconds();
+
+        if(now != last)
+        {
+            last = now;
+            left--;
+            n = 0;
+        }
+    }
+
+    boot_command(1, argv);
+}
+
 int main(const struct info *block)
 {
     static char     line[128];
@@ -201,6 +241,7 @@ int main(const struct info *block)
     info = block;
     console_select();
     banner();
+    auto_boot();
 
     for(;;)
     {

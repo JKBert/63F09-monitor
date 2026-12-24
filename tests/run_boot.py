@@ -4,7 +4,7 @@ what the kernel receives ; the refusals.
 
   Copyright (C) 2026 Dr. BERTRAND Joël, Claude
 """
-import os, re, subprocess, sys
+import os, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # the board of run_srm.py, without its checks
@@ -121,6 +121,39 @@ if len(mods) == 2:
 run('python3', os.path.join(ROOT, 'tools', 'mkspd.py'), '4096', path('spd.bin'))
 out = booted('set comp mem=4096\nset twi eeprom=50\nset twi eepromfile=%s\n' % path('spd.bin'), ['boot dka0 /boot/multiboot'])
 check('memory from the SPD', value(out, 'memory') == 4096 and value(out, 'modules') == 2, out)
+
+# ------------------------------------------------------------------ auto_action boot
+def started(settings=''):
+    """a new board, from the reset to the announce of the automatic boot"""
+    b = Board(drives + settings)
+    b.expect(b'(2 s)')
+    b.send(b'x')
+    b.expect(b'63F09> ')
+    b.send(b'boot\r')
+    return b, b.expect(b'(Ctrl-C to stop)', 60)
+
+
+b = Board(drives)
+b.console()
+for c in ('set bootdef_dev dka0', 'set boot_file /boot/multiboot', 'set auto_action boot'):
+    b.cmd(c)
+b.stop()
+b, ok = started()
+check('auto_action boot : announced', ok, repr(b.log[-300:]))
+ok = b.expect(b'END\r\n', 300)
+check('auto_action boot : the kernel starts by itself', ok and b'module /boot/initrd.img' in b.log, repr(b.log[-300:]))
+b.stop()
+b, ok = started()
+b.send(b'\x03')
+ok = b.expect(b'>>> ', 60)
+check('auto_action boot : Ctrl-C stops it', ok and b'stopped' in b.log and b'starting' not in b.log, repr(b.log[-300:]))
+b.cmd('set boot_file /boot/nothing')
+b.stop()
+b, ok = started()
+ok = b.expect(b'>>> ', 120)
+check('auto_action boot : a failure gives the prompt', ok and b'/boot/nothing: not found' in b.log, repr(b.log[-300:]))
+b.cmd('set auto_action wait')
+b.stop()
 
 # ------------------------------------------------------------------ the refusals : the console stays
 b = Board(drives)
