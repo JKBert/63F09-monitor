@@ -298,6 +298,9 @@ ho_z:   std     INFO+22
         lbsr    putc
         lbsr    crlf
         lbsr    tx_drain                ; the console may set the ACIA0 again
+        lda     AMC+$21                 ; the ACIA1 to its outside port (the cp commands left it idle)
+        ora     #$04
+        sta     AMC+$21
         ldx     #INFO
         swi3
 
@@ -982,7 +985,57 @@ c_bac:  ldx     #msg_bac
         lbsr    space
         lda     BAC+31
         lbsr    phex2
+        lbsr    crlf
+        ; the same in words : "2 x 63F09 at 100 MHz, dedicated FPU".  The information register (base + 29 : number of
+        ; CPUs, bit 3 = shared FPU) does not exist in a SoC of one CPU, where it reads 0 ; every core has an FPU.
+        ldb     BAC+29
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+        bne     cb1
+        ldb     #1
+cb1:    tfr     b,a
+        lbsr    pdec
+        ldx     #msg_cpus
+        lbsr    puts
+        lda     BAC+31
+        lbsr    pdec
+        ldx     #msg_mhz
+        lbsr    puts
+        ldx     #msg_fpud
+        lda     BAC+29
+        anda    #$08
+        beq     cb2
+        ldx     #msg_fpus
+cb2:    lbsr    puts
         lbra    crlf
+
+; A in decimal (0 to 199)
+pdec:   pshs    a,b
+        tfr     a,b
+        cmpb    #100
+        blo     pd1
+        lda     #'1
+        lbsr    putc
+        subb    #100
+        lda     #'0-1
+pd0:    inca
+        subb    #10
+        bcc     pd0
+        lbsr    putc
+        bra     pd3
+pd1:    lda     #'0-1
+pd2:    inca
+        subb    #10
+        bcc     pd2
+        cmpa    #'0
+        beq     pd3
+        lbsr    putc
+pd3:    addb    #10+'0
+        tfr     b,a
+        lbsr    putc
+        puls    a,b,pc
 
 c_go:   lbsr    atend
         beq     go1
@@ -1037,6 +1090,9 @@ commands:
         command n_params, c_params, 0
         command n_boot, c_boot, 0
         command n_ls, c_ls, 0
+        command n_cp, c_cp, 0
+        command n_spd, c_spd, 0
+        command n_spd, c_spd, 0
         command n_reset, c_reset, 0
         .long   0
 
@@ -1079,6 +1135,10 @@ msg_unknown: .asciz "unknown command: "
 msg_syntax:  .asciz "syntax error or missing argument (help)\r\n"
 msg_same:    .asciz "identical\r\n"
 msg_bac:     .asciz "BAC config core info N MHz: "
+msg_cpus:    .asciz " x 63F09 at "
+msg_mhz:     .asciz " MHz, "
+msg_fpud:    .asciz "dedicated FPU"
+msg_fpus:    .asciz "shared FPU"
 msg_irq:     .asciz "\r\nunexpected interrupt, vector "
 msg_irqn:    .asciz " (0-23 EIRQ, 24 TRAP, 25-30 SWI3 SWI2 FIRQ IRQ SWI NMI)"
 msg_illegal: .asciz ": illegal instruction\r\n"
@@ -1089,11 +1149,13 @@ msg_help:    .ascii "d adr [n]           dump (Ctrl-C stops)\r\nrb|rw|rl|rq adr 
              .ascii "cmp src dst n       compare\r\ncrc adr n           CRC-32\r\nbac                 cores\r\ng [adr]             go\r\n"
              .ascii "win [n base mask attr]  AMC windows\r\nls                  load S-records\r\nrx adr              XMODEM into memory\r\n"
              .ascii "nor info|check      chips and consoles\r\nnor erase adr n     erase sectors\r\nnor prog adr src n  program from RAM\r\n"
-             .asciz "nor flash           write the inactive console (XMODEM)\r\nlink [on|off]       companion link (DDR4)\r\nboot [A|B]          start a console\r\nshow                settings\r\nset baud n          (at the next start)\r\nset flow rtscts|none\r\nparams erase|copy   parameters of the consoles (MRAM)\r\nreset\r\n"
+             .asciz "nor flash           write the inactive console (XMODEM)\r\nlink [on|off]       companion link (DDR4)\r\nboot [A|B]          start a console\r\nshow                settings\r\nset baud n          (at the next start)\r\nset flow rtscts|none\r\nparams erase|copy   parameters of the consoles (MRAM)\r\ncp info|rb..wq|d|f|crc|memtest|ls|rx|reset   the companion, through the ACIA1\r\nspd                 DDR4 modules (TWI)\r\nreset\r\n"
 
         .include "nor.s"
         .include "xfer.s"
         .include "settings.s"
+        .include "cp.s"
+        .include "spd.s"
 
         .section .vectors,"a"
         .irp    n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30

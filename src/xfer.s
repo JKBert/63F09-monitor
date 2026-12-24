@@ -240,7 +240,8 @@ ls_stop:
         lbra    restart
 
 ; ls : S-records into the memory ; the entry address becomes the default of g
-c_ls:   ldx     #msg_lsend
+c_ls:   clr     LSCP
+ls_go:  ldx     #msg_lsend
         lbsr    puts
         ldu     #0
         stu     LEN             ; bytes
@@ -280,6 +281,8 @@ ls2:    lbsr    hexbyte
         dec     SCNT
         dec     SALEN
         bne     ls2
+        ldx     #CPBUF+9
+        stx     LSPTR
 ls3:    lda     SCNT            ; data, then the checksum
         cmpa    #1
         bls     ls4
@@ -291,10 +294,16 @@ ls3:    lda     SCNT            ; data, then the checksum
         blo     ls3
         cmpb    #3
         bhi     ls3
-        ldx     ADR
+        tst     LSCP
+        beq     ls3m
+        ldx     LSPTR
+        sta     ,x+
+        stx     LSPTR
+        bra     ls3c
+ls3m:   ldx     ADR
         sta     ,x+
         stx     ADR
-        ldx     LEN
+ls3c:   ldx     LEN
         leax    1,x
         stx     LEN
         bra     ls3
@@ -303,7 +312,15 @@ ls4:    lbsr    hexbyte
         lda     SSUM
         cmpa    #$FF
         bne     ls_bad
+        tst     LSCP
+        beq     ls4m
         lda     STYPE
+        cmpa    #3
+        bhi     ls4m
+        cmpa    #1
+        blo     ls4m
+        lbsr    cp_record
+ls4m:   lda     STYPE
         cmpa    #7
         blo     ls1
         ldx     ADR

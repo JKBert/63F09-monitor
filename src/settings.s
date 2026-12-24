@@ -1,5 +1,7 @@
 ; settings.s : the MRAM (MR25H256A, 32 KiB, SPI 63F52), its three zones, the settings of the monitor, flow control of the ACIA0.
 ;   $0000-$0FFF  monitor : "MON1", baud divisor (2), flags (bit 0 : RTS/CTS), 0, CRC-32 of these 8 bytes
+;   $0100        board : "MAC1", MAC address of the Ethernet of the SoC (6), of the companion (6), CRC-32 of these 16
+;                bytes ; all zero : not set.  A property of the board : the monitor keeps it, both consoles read it
 ;   $1000-$47FF  parameters of console A ; $4800-$7FFF parameters of console B (their content belongs to the console)
 ; The MRAM sleeps between two uses : whoever uses it wakes it first (WAKE, then 400 us).
 ; Copyright (C) 2026 Dr. BERTRAND Joel, Claude
@@ -11,6 +13,7 @@ ZONEA     = $1000
 ZONEB     = $4800
 ZONESZ    = $3800
 F_RTSCTS  = $01
+MACAT     = $0100
 
 BAUD      = $FFFCF1D2           ; 2 : divisor in use at the next start
 FLOW      = $FFFCF1D4           ; 1 : flags
@@ -18,6 +21,7 @@ SVALID    = $FFFCF1D5           ; 1 : the settings come from the MRAM
 TXGUARD   = $FFFCF1D6           ; 1 : putc does not wait for ever (start)
 BRK       = $FFFCF1D7           ; 1 : a BREAK has been received
 MADR      = $FFFCF1D8           ; 2
+MACNEW    = $FFFCF740           ; 6 : the address typed
 AFEON     = $FFFCF1DA           ; 1 : RTS/CTS in use
 
 ; ---------------------------------------------------------------- SPI and MRAM
@@ -176,6 +180,161 @@ set_save:
         sta     SVALID
         rts
 
+; ---------------------------------------------------------------- MAC addresses of the board
+; XBUF : the record of the MRAM ; an empty one (both addresses zero) when it is blank or wrong
+mac_load:
+        lbsr    mr_wake
+        ldd     #MACAT
+        ldx     #XBUF
+        ldy     #20
+        lbsr    mr_read
+        lbsr    mr_sleep
+        ldx     XBUF
+        cmpx    mac_magic
+        bne     ml_no
+        lbsr    mac_crc
+        ldx     CRC
+        cmpx    XBUF+16
+        bne     ml_no
+        rts
+ml_no:  ldx     mac_magic
+        stx     XBUF
+        ldx     #XBUF+4
+        ldb     #12
+ml1:    clr     ,x+
+        decb
+        bne     ml1
+        rts
+mac_crc:
+        lbsr    crc_init
+        ldx     #XBUF
+        ldy     #16
+        lbsr    crc_add
+        lbra    crc_end
+
+mac_save:
+        lbsr    mac_crc
+        ldx     CRC
+        stx     XBUF+16
+        lbsr    mr_wake
+        ldd     #MACAT
+        ldx     #XBUF
+        ldy     #20
+        lbsr    mr_write
+        lbra    mr_sleep
+
+; a digit at X (which moves) into A ; carry set : not one
+hexd:   lda     ,x+
+        suba    #'0'
+        blo     hd_no
+        cmpa    #9
+        bls     hd_ok
+        anda    #$DF            ; upper case
+        suba    #7
+        cmpa    #10
+        blo     hd_no
+        cmpa    #15
+        bhi     hd_no
+hd_ok:  andcc   #$FE
+        rts
+hd_no:  orcc    #$01
+        rts
+
+; the address "hh:hh:hh:hh:hh:hh" (or with "-") at PTR into the 6 bytes at U ; carry set : wrong
+getmac: ldx     PTR
+        lbsr    skip
+        ldb     #6
+gm1:    bsr     hexd
+        bcs     gm_no
+        lsla
+        lsla
+        lsla
+        lsla
+        sta     ,u
+        bsr     hexd
+        bcs     gm_no
+        ora     ,u
+        sta     ,u+
+        decb
+        beq     gm3
+        lda     ,x+
+        cmpa    #':'
+        beq     gm1
+        cmpa    #'-'
+        beq     gm1
+        bra     gm_no
+gm3:    lbsr    skip
+        tst     ,x
+        bne     gm_no
+        andcc   #$FE
+        rts
+gm_no:  orcc    #$01
+        rts
+
+; X : the name ; U : the 6 bytes
+mac_line:
+        lbsr    puts
+        ldd     ,u
+        ord     2,u
+        ord     4,u
+        bne     mn2
+        ldx     #msg_notset
+        lbra    puts
+mn2:    ldb     #6
+mn3:    lda     ,u+
+        lbsr    phex2
+        decb
+        beq     mn4
+        lda     #':'
+        lbsr    putc
+        bra     mn3
+mn4:    lbra    crlf
+
+mac_show:
+        lbsr    mac_load
+        ldu     #XBUF+4
+        ldx     #msg_macsoc
+        lbsr    mac_line
+        ldu     #XBUF+10
+        ldx     #msg_maccp
+        lbra    mac_line
+
+; set mac soc|cp hh:hh:hh:hh:hh:hh
+se_mac: ldu     #n_msoc
+        lbsr    argword
+        bne     sm1
+        ldy     #XBUF+4
+        bra     sm2
+sm1:    ldu     #n_mcp
+        lbsr    argword
+        lbne    se_bad
+        ldy     #XBUF+10
+sm2:    ldu     #XBUF+64        ; the new address, apart : the record is read after it is checked
+        lbsr    getmac
+        bcs     sm_no
+        lda     XBUF+64
+        bita    #$01            ; a group address cannot be the address of a station
+        bne     sm_no
+        ldd     XBUF+64
+        std     MACNEW
+        ldd     XBUF+66
+        std     MACNEW+2
+        ldd     XBUF+68
+        std     MACNEW+4
+        pshs    y               ; where it goes
+        lbsr    mac_load
+        puls    x
+        ldd     MACNEW
+        std     ,x++
+        ldd     MACNEW+2
+        std     ,x++
+        ldd     MACNEW+4
+        std     ,x
+        lbsr    mac_save
+        lbra    mac_show
+sm_no:  ldx     #msg_macarg
+        lbra    puts
+
 ; ---------------------------------------------------------------- the ACIA0
 ; The FIFOs are always on : TDRE then does not depend on CTS.  RTS/CTS (AFE) when asked for and CTS is active now.
 acia_init:
@@ -266,9 +425,13 @@ sh_s1:  lbsr    puts
         lda     AFEON
         beq     sh_l1
         ldx     #msg_lineflow
-sh_l1:  lbra    puts
+sh_l1:  lbsr    puts
+        lbra    mac_show
 
-c_set:  ldu     #n_baud
+c_set:  ldu     #n_mac
+        lbsr    argword
+        lbeq    se_mac
+        ldu     #n_baud
         bsr     argword
         beq     se_baud
         ldu     #n_flow
@@ -405,6 +568,14 @@ bauds:
         .word   0
 
 mr_magic:       .ascii "MON1"
+mac_magic:      .ascii "MAC1"
+n_mac:          .asciz "mac"
+n_msoc:         .asciz "soc"
+n_mcp:          .asciz "cp"
+msg_macsoc:     .asciz "MAC SoC       "
+msg_maccp:      .asciz "MAC companion "
+msg_notset:     .asciz "not set\r\n"
+msg_macarg:     .asciz "set mac soc|cp hh:hh:hh:hh:hh:hh (not a group address)\r\n"
 n_9600:         .asciz "9600"
 n_19200:        .asciz "19200"
 n_38400:        .asciz "38400"
@@ -430,7 +601,7 @@ msg_default:    .asciz " (default)\r\n"
 msg_line:       .asciz "this session: no hardware flow control\r\n"
 msg_lineflow:   .asciz "this session: RTS/CTS\r\n"
 msg_next:       .asciz "saved, used from the next start\r\n"
-msg_setarg:     .asciz "set baud 9600..1500000 | set flow rtscts|none\r\n"
+msg_setarg:     .asciz "set baud 9600..1500000 | set flow rtscts|none | set mac soc|cp address\r\n"
 msg_paramsarg:  .asciz "params erase a|b | params copy a|b a|b\r\n"
 msg_done:       .asciz "done\r\n"
 msg_break:      .asciz "BREAK: MRAM settings ignored, 115200, no flow control\r\n"
