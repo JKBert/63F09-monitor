@@ -19,7 +19,7 @@
 
 /* Buffer of the transfers, in the DDR4 : the same address for the console (alias) and for the devices.  An operating system
    that waits for "continue" must leave it alone. */
-#define BUFFER          0x00200000UL
+#define BUFFER          (work_area() + WORK_SATA)
 
 #define TIMEOUT         0x00400000UL
 
@@ -181,6 +181,20 @@ unsigned memory_size(void)
     }
 
     return size;
+}
+
+uint32_t work_area(void)
+{
+    static uint32_t at;
+
+    if(at == 0)
+    {
+        unsigned mb = memory_size();
+
+        at = (mb < 16) ? 0x00200000UL : ((mb >= 2048) ? 0x80000000UL : (uint32_t) mb << 20) - WORK_SIZE;
+    }
+
+    return at;
 }
 
 /* ------------------------------------------------------------------ SATA (63F98), by its registers */

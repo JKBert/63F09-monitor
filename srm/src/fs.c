@@ -168,7 +168,6 @@ static int lookup(const struct filesystem *fs, const char *path, struct node *n)
 /* [device] [path] ; without device, the variable bootdef_dev.  The disk is opened and its file system mounted. */
 static const struct filesystem *open_volume(int argc, char **argv, const char **path, const char *usage)
 {
-    static struct disk  d;
     const char          *device = 0;
     unsigned            i;
 
@@ -202,6 +201,14 @@ static const struct filesystem *open_volume(int argc, char **argv, const char **
         }
     }
 
+    return fs_open(device);
+}
+
+const struct filesystem *fs_open(const char *device)
+{
+    static struct disk  d;
+    unsigned            i;
+
     if(disk_open(device, &d) != 0)
     {
         return 0;
@@ -224,6 +231,11 @@ static const struct filesystem *open_volume(int argc, char **argv, const char **
 
     print("no file system known there (ODS/09, FAT16, FAT32)\n");
     return 0;
+}
+
+int fs_find(const struct filesystem *fs, const char *path, struct node *n)
+{
+    return lookup(fs, path, n);
 }
 
 /* ------------------------------------------------------------------ ls */

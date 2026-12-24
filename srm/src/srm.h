@@ -98,6 +98,22 @@ void examine(int argc, char **argv);
 void deposit(int argc, char **argv);
 void test_memory(int argc, char **argv);
 
+/* The buffers of the console in the DDR4 : 4 MiB at the top of what the CPU reaches, or at 2 MiB when the size is unknown */
+#define WORK_SIZE       0x00400000UL
+#define WORK_SATA       0x00000000UL        /* sectors of IDENTIFY and of the partition tables */
+#define WORK_FS         0x00010000UL        /* file systems (fs.h) */
+#define WORK_CONFIG     0x00180000UL        /* boot : the list of files */
+#define WORK_HEAD       0x00190000UL        /* boot : the start of the kernel */
+#define WORK_FLASH      0x00200000UL        /* flash : the file */
+
+uint32_t work_area(void);
+
+/* boot.c */
+void boot_command(int argc, char **argv);   /* boot [device] [-file path] [-flags f] */
+
+/* crt0.s */
+void enter_kernel(uint32_t entry, const void *information, uint32_t magic) __attribute__((noreturn));
+
 /* dev.c */
 int link_start(void);                       /* 0 : up */
 int link_up(void);

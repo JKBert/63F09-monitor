@@ -1,7 +1,9 @@
 /* nvram.c : the MRAM (MR25H256A on the SPI) and the variables of the console.
    Board records, shared with the monitor : MON1 ($0000, baud divisor, flags), MAC1 ($0100), VID1 ($0140), FNT1 ($0180), SER1
    ($01C0, serial number of the machine, 16 characters) ; each one
-   is followed by the CRC-32 of what precedes (SPEC_MONITEUR.md, 5.2).  Variables of this console, in its zone : "CNS1", length
+   is followed by the CRC-32 of what precedes (SPEC_MONITEUR.md, 5.2).  Variables of the console, one place for
+   the two consoles A and B ($0200) : a name never changes its meaning or its syntax, a new need takes a new name.  A console
+   keeps the names it does not know : "CNS1", length
    (2 bytes), "name=value" strings each ended by 0, then the CRC-32.
    Copyright (C) 2026 Dr. BERTRAND Joel, Claude */
 #include "srm.h"
@@ -18,6 +20,7 @@
 #define SER_AT          0x01C0
 #define SERIAL_MAX      16
 
+#define ENV_AT          0x0200          /* to $03FF */
 #define ENV_MAX         512
 
 uint32_t crc32(const void *p, size_t n)
@@ -148,7 +151,7 @@ static void record_write(unsigned at, const char *magic, const void *data, size_
     mram_access(0x02, at, r, n + 8);
 }
 
-/* ------------------------------------------------------------------ variables of the console */
+/* ------------------------------------------------------------------ variables of the console, shared by A and B */
 static uint8_t  env[ENV_MAX];                   /* "CNS1", length, strings, CRC */
 
 static unsigned env_load(void)
@@ -156,7 +159,7 @@ static unsigned env_load(void)
     unsigned    n;
     uint32_t    c;
 
-    mram_access(0x03, info->zone, env, sizeof env);
+    mram_access(0x03, ENV_AT, env, sizeof env);
     n = ((unsigned) env[4] << 8) | env[5];
 
     if(memcmp(env, "CNS1", 4) != 0 || n > ENV_MAX - 10)
@@ -177,7 +180,7 @@ static void env_save(unsigned n)
     env[5] = (uint8_t) n;
     c = crc32(env, n + 6);
     memcpy(env + 6 + n, &c, 4);
-    mram_access(0x02, info->zone, env, n + 10);
+    mram_access(0x02, ENV_AT, env, n + 10);
 }
 
 struct variable

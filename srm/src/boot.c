@@ -1,0 +1,537 @@
+/* boot.c : boot [device] [-file path] [-flags f].  The file is a kernel (ELF32), or a text which names one kernel and modules :
+       kernel /boot/kernel  arguments
+       module /boot/initrd  arguments
+   Every file is found and every address checked before anything is loaded.  What the kernel receives : boot.h.
+   Copyright (C) 2026 Dr. BERTRAND Joel, Claude */
+#include "fs.h"
+#include "boot.h"
+
+#define BAC(n)          REG8(0xFFFEA000 + (n))
+
+#define CONFIG          (work_area() + WORK_CONFIG)     /* the text, 4 KiB */
+#define HEAD            (work_area() + WORK_HEAD)       /* the first 4 KiB of the kernel */
+#define CONFIG_MAX      4095
+#define MODULES         16
+#define SEGMENTS        16
+#define PAGE            4096UL
+#define EM_M6809        0xF509
+
+struct item
+{
+    const char  *path, *args;
+    struct node node;
+    uint32_t    start;
+};
+
+struct segment
+{
+    uint32_t    offset, address, filesz, memsz;
+};
+
+static struct item      kernel, module[MODULES];
+static unsigned         modules, segments;
+static struct segment   segment[SEGMENTS];
+static uint32_t         entry, limit;
+
+static uint32_t be32(const uint8_t *p)
+{
+    return ((uint32_t) p[0] << 24) | ((uint32_t) p[1] << 16) | ((uint32_t) p[2] << 8) | p[3];
+}
+
+static unsigned be16(const uint8_t *p)
+{
+    return (unsigned) ((p[0] << 8) | p[1]);
+}
+
+/* 1 : [address, address + size) is in the DDR4 and leaves the buffers of the console alone */
+static int usable(uint32_t address, uint32_t size)
+{
+    uint32_t    work = work_area();
+
+    if(address > limit || size > limit - address)
+    {
+        return 0;
+    }
+
+    return address + size <= work || address >= work + WORK_SIZE;
+}
+
+/* ------------------------------------------------------------------ the data of a file into memory */
+struct sink
+{
+    uint32_t    at;             /* in the file */
+    uint32_t    to;             /* module : address ; head : size wanted */
+};
+
+static int to_module(const uint8_t *data, unsigned n, void *context)
+{
+    struct sink *s = context;
+
+    memcpy((void *) (s->to + s->at), data, n);
+    s->at += n;
+    return interrupted();
+}
+
+static int to_head(const uint8_t *data, unsigned n, void *context)
+{
+    struct sink *s = context;
+
+    if(n > s->to - s->at)
+    {
+        n = (unsigned) (s->to - s->at);
+    }
+
+    memcpy((void *) (HEAD + s->at), data, n);
+    s->at += n;
+    return s->at >= s->to;
+}
+
+/* each byte of the file goes to the segments which hold it */
+static int to_segments(const uint8_t *data, unsigned n, void *context)
+{
+    struct sink *s = context;
+    unsigned    i;
+
+    for(i = 0; i < segments; i++)
+    {
+        const struct segment    *g = &segment[i];
+        uint32_t                from = s->at > g->offset ? s->at : g->offset;
+        uint32_t                end = g->offset + g->filesz;
+        uint32_t                to = s->at + n < end ? s->at + n : end;
+
+        if(from < to)
+        {
+            memcpy((void *) (g->address + (from - g->offset)), data + (from - s->at), to - from);
+        }
+    }
+
+    s->at += n;
+    return interrupted();
+}
+
+/* ------------------------------------------------------------------ the ELF of the kernel */
+static const char *read_elf(const struct filesystem *fs)
+{
+    const uint8_t   *h = (const uint8_t *) HEAD;
+    struct sink     s = { 0, 0 };
+    uint32_t        phoff, size = (uint32_t) kernel.node.size, start = 0xFFFFFFFFUL;
+    unsigned        i, count, each, inside = 0;
+
+    s.to = size < PAGE ? size : PAGE;
+
+    if(size < 52 || fs->read(&kernel.node, to_head, &s) < 0 || s.at < s.to)
+    {
+        return "cannot be read";
+    }
+
+    if(memcmp(h, "\177ELF", 4) != 0 || h[4] != 1 || h[5] != 2 || be16(h + 16) != 2 || be16(h + 18) != EM_M6809)
+    {
+        return "not an executable ELF of the 63F09";
+    }
+
+    entry = be32(h + 24);
+    phoff = be32(h + 28);
+    each = be16(h + 42);
+    count = be16(h + 44);
+
+    if(each < 32 || count == 0 || count > 64 || phoff > s.at || (uint32_t) each * count > s.at - phoff)
+    {
+        return "program headers not understood";
+    }
+
+    segments = 0;
+
+    for(i = 0; i < count; i++)
+    {
+        const uint8_t   *p = h + phoff + i * each;
+        struct segment  *g;
+
+        if(be32(p) != 1 || be32(p + 20) == 0)           /* PT_LOAD */
+        {
+            continue;
+        }
+
+        if(segments == SEGMENTS)
+        {
+            return "too many segments";
+        }
+
+        g = &segment[segments++];
+        g->offset = be32(p + 4);
+        g->address = be32(p + 12);
+        g->filesz = be32(p + 16);
+        g->memsz = be32(p + 20);
+
+        if(g->filesz > g->memsz || g->offset > size || g->filesz > size - g->offset)
+        {
+            return "a segment is not complete";
+        }
+
+        if(!usable(g->address, g->memsz))
+        {
+            print("segment at %x, %u bytes\n", g->address, g->memsz);
+            return "outside the DDR4, or over the buffers of the console";
+        }
+
+        inside |= (entry >= g->address && entry - g->address < g->memsz);
+        start = g->address < start ? g->address : start;
+    }
+
+    if(!inside)
+    {
+        return "the entry is in no segment";
+    }
+
+    kernel.start = start;
+    return 0;
+}
+
+/* ------------------------------------------------------------------ the list of the files */
+static char *word(char **p)
+{
+    char    *w, *to;
+    int     quoted = 0;
+
+    while(**p == ' ' || **p == '\t')
+    {
+        (*p)++;
+    }
+
+    w = to = *p;
+
+    while(**p != '\0' && (quoted || (**p != ' ' && **p != '\t')))
+    {
+        if(**p == '"')
+        {
+            quoted = !quoted;
+            (*p)++;
+        }
+        else
+        {
+            *to++ = *(*p)++;
+        }
+    }
+
+    if(**p != '\0')
+    {
+        (*p)++;
+    }
+
+    *to = '\0';
+
+    while(**p == ' ' || **p == '\t')
+    {
+        (*p)++;
+    }
+
+    return w;
+}
+
+static const char *read_config(char *text)
+{
+    char    *line = text;
+
+    kernel.path = 0;
+    modules = 0;
+
+    while(*line != '\0')
+    {
+        char    *end = line, *p = line, *key;
+
+        while(*end != '\0' && *end != '\n')
+        {
+            end++;
+        }
+
+        if(*end == '\n')
+        {
+            *end++ = '\0';
+        }
+
+        line = end;
+
+        if(end - p > 1 && *(end - 2) == '\r')
+        {
+            *(end - 2) = '\0';
+        }
+
+        key = word(&p);
+
+        if(*key == '\0' || *key == '#')
+        {
+            continue;
+        }
+
+        if(strcmp(key, "kernel") == 0 && kernel.path == 0)
+        {
+            kernel.path = word(&p);
+            kernel.args = p;
+        }
+        else if(strcmp(key, "module") == 0 && modules < MODULES)
+        {
+            module[modules].path = word(&p);
+            module[modules].args = p;
+            modules++;
+        }
+        else
+        {
+            return "a line is not \"kernel path\" (once) or \"module path\" (16 at most)";
+        }
+    }
+
+    return (kernel.path == 0 || kernel.path[0] == '\0') ? "no kernel" : 0;
+}
+
+/* ------------------------------------------------------------------ the information block */
+static uint32_t put_string(char **to, const char *s)
+{
+    char    *at = *to;
+
+    strcpy(at, s);
+    *to = at + strlen(s) + 1;
+    return (uint32_t) at;
+}
+
+static void information(struct boot_info *b, uint32_t kernel_end, const char *device, const char *file, const char *osflags)
+{
+    struct boot_module  *m = (struct boot_module *) (b + 1);
+    char                *s = (char *) (m + modules), serial[17];
+    unsigned            i, cpus = BAC(29) >> 4;
+
+    memset(b, 0, sizeof *b);
+    b->magic = BOOT_MAGIC;
+    b->version = BOOT_VERSION;
+    b->memory_mb = memory_size();
+    b->cpus = cpus != 0 ? cpus : 1;
+    b->mhz = BAC(31);
+    b->flags = ((BAC(29) & 0x08) ? BOOT_FPU_SHARED : 0) | (link_up() ? BOOT_COMPANION : 0);
+    b->console = console_graphics() ? BOOT_SCREEN : console_on_acia0() ? BOOT_ACIA0 : BOOT_ACIA1;
+    b->bauddiv = info->bauddiv;
+    b->cmdline = put_string(&s, kernel.args);
+    b->osflags = put_string(&s, osflags);
+    b->device = put_string(&s, device);
+    b->file = put_string(&s, file);
+    board_serial(serial);
+    b->serial = put_string(&s, serial);
+    b->kernel_start = kernel.start;
+    b->kernel_end = kernel_end;
+    b->module_count = modules;
+    b->modules = (uint32_t) m;
+
+    for(i = 0; i < modules; i++)
+    {
+        m[i].start = module[i].start;
+        m[i].end = module[i].start + (uint32_t) module[i].node.size;
+        m[i].cmdline = put_string(&s, module[i].path);
+        m[i].reserved = 0;
+
+        if(module[i].args[0] != '\0')
+        {
+            s[-1] = ' ';
+            (void) put_string(&s, module[i].args);
+        }
+    }
+
+    board_mac(0, b->mac_soc);
+    board_mac(1, b->mac_cmp);
+    b->size = (uint32_t) (s - (char *) b);
+    b->free_from = ((uint32_t) s + PAGE - 1) & ~(PAGE - 1);
+}
+
+/* ------------------------------------------------------------------ boot */
+void boot_command(int argc, char **argv)
+{
+    const char              *device = 0, *file = 0, *flags = 0, *wrong = 0;
+    const struct filesystem *fs;
+    struct sink             s;
+    uint32_t                kernel_end = 0, at, size;
+    unsigned                i;
+
+    for(i = 1; i < (unsigned) argc; i++)
+    {
+        if(strcmp(argv[i], "-file") == 0 && i + 1 < (unsigned) argc)
+        {
+            file = argv[++i];
+        }
+        else if(strcmp(argv[i], "-flags") == 0 && i + 1 < (unsigned) argc)
+        {
+            flags = argv[++i];
+        }
+        else if(argv[i][0] == '/' && file == 0)
+        {
+            file = argv[i];
+        }
+        else if(argv[i][0] != '-' && device == 0)
+        {
+            device = argv[i];
+        }
+        else
+        {
+            print("boot [device] [-file path] [-flags f]\n");
+            return;
+        }
+    }
+
+    device = device != 0 ? device : get_variable("bootdef_dev");
+    file = file != 0 ? file : get_variable("boot_file");
+    flags = flags != 0 ? flags : get_variable("boot_osflags");
+
+    if(device[0] == '\0' || file[0] == '\0')
+    {
+        print("boot: no %s ; give it, or set %s\n", device[0] == '\0' ? "device" : "file",
+              device[0] == '\0' ? "bootdef_dev" : "boot_file");
+        return;
+    }
+
+    fs = fs_open(device);
+
+    if(fs == 0)
+    {
+        return;
+    }
+
+    limit = memory_size();
+    limit = (limit == 0 || limit >= 2048) ? 0x80000000UL : limit << 20;     /* what the CPU reaches without MMU */
+
+    if(fs_find(fs, file, &kernel.node) != 0 || kernel.node.type != FS_FILE)
+    {
+        print("%s: not found\n", file);
+        return;
+    }
+
+    /* a kernel alone, or the list of the files */
+    s.at = 0;
+    s.to = kernel.node.size < 4 ? (uint32_t) kernel.node.size : 4;
+
+    if(fs->read(&kernel.node, to_head, &s) < 0)
+    {
+        print("%s: cannot be read\n", file);
+        return;
+    }
+
+    if(s.at == 4 && memcmp((const void *) HEAD, "\177ELF", 4) == 0)
+    {
+        kernel.path = file;
+        kernel.args = "";
+        modules = 0;
+    }
+    else
+    {
+        struct node config = kernel.node;
+
+        if(config.size > CONFIG_MAX)
+        {
+            print("%s: neither an ELF nor a list of files (too long)\n", file);
+            return;
+        }
+
+        s.at = 0;
+        s.to = CONFIG;
+
+        if(fs->read(&config, to_module, &s) != 0 || s.at != config.size)
+        {
+            print("%s: cannot be read\n", file);
+            return;
+        }
+
+        ((char *) CONFIG)[s.at] = '\0';
+        wrong = read_config((char *) CONFIG);
+
+        if(wrong != 0)
+        {
+            print("%s: %s\n", file, wrong);
+            return;
+        }
+
+        if(fs_find(fs, kernel.path, &kernel.node) != 0 || kernel.node.type != FS_FILE)
+        {
+            print("%s: not found\n", kernel.path);
+            return;
+        }
+    }
+
+    wrong = read_elf(fs);
+
+    if(wrong != 0)
+    {
+        print("%s: %s\n", kernel.path, wrong);
+        return;
+    }
+
+    for(i = 0; i < segments; i++)
+    {
+        uint32_t end = segment[i].address + segment[i].memsz;
+
+        kernel_end = end > kernel_end ? end : kernel_end;
+    }
+
+    /* the places of the modules, then of the information block */
+    at = (kernel_end + PAGE - 1) & ~(PAGE - 1);
+
+    for(i = 0; i <= modules; i++)
+    {
+        if(i < modules)
+        {
+            if(fs_find(fs, module[i].path, &module[i].node) != 0 || module[i].node.type != FS_FILE)
+            {
+                print("%s: not found\n", module[i].path);
+                return;
+            }
+
+            size = (module[i].node.size >> 32) != 0 ? 0xFFFFF000UL : (uint32_t) module[i].node.size;
+        }
+        else
+        {
+            size = 2 * PAGE;                            /* the information block, at most */
+        }
+
+        if(!usable(at, size) && at < work_area() + WORK_SIZE && work_area() + WORK_SIZE < limit)
+        {
+            at = work_area() + WORK_SIZE;
+        }
+
+        if(!usable(at, size))
+        {
+            print("not enough memory\n");
+            return;
+        }
+
+        if(i < modules)
+        {
+            module[i].start = at;
+            at += (size + PAGE - 1) & ~(PAGE - 1);
+        }
+    }
+
+    print("kernel %s at %x, entry %x\n", kernel.path, kernel.start, entry);
+
+    for(i = 0; i < segments; i++)
+    {
+        memset((void *) (segment[i].address + segment[i].filesz), 0, segment[i].memsz - segment[i].filesz);
+    }
+
+    s.at = 0;
+
+    if(fs->read(&kernel.node, to_segments, &s) != 0 || s.at != kernel.node.size)
+    {
+        print("%s: not loaded\n", kernel.path);
+        return;
+    }
+
+    for(i = 0; i < modules; i++)
+    {
+        print("module %s at %x, %u bytes\n", module[i].path, module[i].start, (uint32_t) module[i].node.size);
+        s.at = 0;
+        s.to = module[i].start;
+
+        if(fs->read(&module[i].node, to_module, &s) != 0 || s.at != module[i].node.size)
+        {
+            print("%s: not loaded\n", module[i].path);
+            return;
+        }
+    }
+
+    information((struct boot_info *) at, kernel_end, device, file, flags);
+    print("starting\n");
+    enter_kernel(entry, (const void *) at, BOOT_MAGIC);
+}

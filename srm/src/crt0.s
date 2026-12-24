@@ -50,3 +50,13 @@ mon_monitor:                    ; the prompt of the monitor, returns after cont
         pshs    u
         jsr     $FFFF0038
         puls    u,pc
+
+; void enter_kernel(uint32_t entry, const void *information, uint32_t magic) : every interrupt masked, X = information,
+; Q = magic, and the kernel.  It does not come back.
+        .globl  enter_kernel
+enter_kernel:
+        orcc    #$50
+        dii
+        ldx     8,s
+        ldq     12,s
+        jmp     [4,s]

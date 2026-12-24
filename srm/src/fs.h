@@ -5,12 +5,12 @@
 #include "srm.h"
 
 /* The buffers of the file systems, in the DDR4 of the companion (the internal RAM is too small) */
-#define FS_DIRECTORY    0x00210000UL        /* 4 KiB : block or sector of a directory */
-#define FS_HEADER       0x00211000UL        /* 4 KiB : block of the index */
-#define FS_DATA         0x00212000UL        /* 4 KiB : data of a file */
-#define FS_SUPER        0x00213000UL        /* 4 KiB : home block, boot sector */
-#define FS_TABLE        0x00214000UL        /* 4 KiB : sector of the FAT, table of the CRC */
-#define FS_NAMES        0x00220000UL        /* the entries collected by ls */
+#define FS_DIRECTORY    (work_area() + WORK_FS + 0x0000)    /* 4 KiB : block or sector of a directory */
+#define FS_HEADER       (work_area() + WORK_FS + 0x1000)    /* 4 KiB : block of the index */
+#define FS_DATA         (work_area() + WORK_FS + 0x2000)    /* 4 KiB : data of a file */
+#define FS_SUPER        (work_area() + WORK_FS + 0x3000)    /* 4 KiB : home block, boot sector */
+#define FS_TABLE        (work_area() + WORK_FS + 0x4000)    /* 4 KiB : sector of the FAT, table of the CRC */
+#define FS_NAMES        (work_area() + WORK_FS + 0x10000)   /* the entries collected by ls */
 
 #define NAME_MAX        255
 
@@ -38,5 +38,8 @@ struct filesystem
 };
 
 extern const struct filesystem ods09_fs, fat_fs;
+
+const struct filesystem *fs_open(const char *device);                               /* 0 : a message is printed */
+int fs_find(const struct filesystem *fs, const char *path, struct node *n);        /* links followed ; 0 : found */
 
 #endif

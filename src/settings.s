@@ -5,6 +5,7 @@
 ;   $0140        board : "VID1", width (2), height (2) of the screen, CRC-32 of these 8 bytes ; zero or wrong : auto (the
 ;                console asks the screen).  set video WxH|auto ; handed to the console in the information block
 ;   $0180        board : "FNT1", size of the characters (0 auto, 1, 2), 3 zeros, CRC-32 of these 8 bytes.  set font
+;   $0200-$03FF  SRM console : its variables, one place for the consoles A and B ("CNS1", length, strings, CRC-32)
 ;   $1000-$47FF  parameters of console A ; $4800-$7FFF parameters of console B (their content belongs to the console)
 ; The MRAM sleeps between two uses : whoever uses it wakes it first (WAKE, then 400 us).
 ; Copyright (C) 2026 Dr. BERTRAND Joel, Claude

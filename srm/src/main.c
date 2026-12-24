@@ -8,7 +8,8 @@ const struct info *info;
 
 static void help(void)                          /* in the alphabetical order of the commands */
 {
-    print("cat [device] path                   show a text file\n"
+    print("boot [device] [-file path] [-flags f] load a kernel (and its modules) and start it\n"
+          "cat [device] path                   show a text file\n"
           "clear variable                      back to its preset value\n"
           "deposit [-b|-w|-l|-q] addr value    write memory\n"
           "examine [-b|-w|-l|-q] addr [count]  read memory (hexadecimal)\n"
@@ -176,6 +177,8 @@ commands[] =
 {
     { "show",    show },
     { "ls",      list_files },
+    { "boot",    boot_command },
+    { "b",       boot_command },
     { "cat",     type_file },
     { "flash",   flash_console },
     { "set",     set },

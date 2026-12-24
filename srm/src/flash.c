@@ -8,7 +8,7 @@
 #define NOR_B           0x80080000UL
 #define HEADER          64
 #define IMAGE_MAX       (0x80000UL - HEADER)
-#define FLASH_FILE      0x00300000UL        /* the file, in the DDR4 */
+#define FLASH_FILE      (work_area() + WORK_FLASH)      /* the file, in the DDR4 */
 #define WAIT_MAX        0x00400000UL        /* reads of the status */
 
 static volatile uint8_t *nor;               /* the chip which is written */
@@ -265,6 +265,4 @@ void flash_console(int argc, char **argv)
 
     array_mode();
     print("NOR %c written, generation %u : it starts at the next reset.\n", face, next);
-    print("Its variables are its own : \"params copy %c %c\" in the monitor keeps those of this console.\n",
-          info->console + 32, face + 32);
 }

@@ -47,6 +47,7 @@ test: all
 	python3 tests/run_return.py
 	python3 tests/run_srm.py
 	python3 tests/run_fs.py
+	python3 tests/run_boot.py
 
 clean:
 	rm -rf build srm/build
