@@ -37,7 +37,7 @@ E_CRC     = 4
 E_IRQ     = 5
 E_FLASH   = 6
 
-VERSION   = 1
+VERSION   = 2
 BAUDDIV   = 12                  ; 24 MHz / (16 * 13) = 115385 bauds
 RXCTRL    = $95                 ; 8N1, /16, reception interrupt
 POLLCTRL  = $15
@@ -99,6 +99,12 @@ XBUF      = $FFFCF400           ; 1024
 INFO      = $FFFCF1E0           ; 32 : information block for the console : version, console A or B, baud divisor (2), chip,
                                 ; size of the chip, entry, RAM of the monitor (4 bytes each from offset 4)
 ENTREE_CONSOLE = HOOKS+4*25     ; the hook of SWI3
+HSAVE     = $FFFCF340           ; 124 : the hooks of a console that waits (sv_monitor)
+CSP       = $FFFCF3C0           ; 4 : its stack pointer
+INMON     = $FFFCF3C4           ; 1 : a console waits : cont returns to it
+C1SAVE    = $FFFCF3C5           ; 1 : its bit 2 of LINK_CTRL (the ACIA1)
+SAVO      = $FFFCF3C8           ; 8 : its O
+GSP       = $FFFCF3D0           ; 4 : the stack at the g in progress, 0 : none ; sv_monitor works below it
 RXBUF     = $FFFCF200           ; 256
 
         .text
@@ -119,11 +125,14 @@ services:
         .balign 8
         jmp     >sv_gethook     ; $FFFF0030 : vector B ; X = its handler
         .balign 8
+        jmp     >sv_monitor     ; $FFFF0038 : the prompt of the monitor, until cont
+        .balign 8
 
         .globl  _start
 _start:
         ldmd    #$39            ; must be the first instruction
         orcc    #$50
+        clr     WDG+4           ; after a reset by the watchdog it stays armed, with the same short time
 ; the LEDs before anything that can fail ; no stack, no RAM
         clr     PIA0_CR         ; the direction register
         lda     #$FF
@@ -164,6 +173,11 @@ rt2:    tfr     b,e
         sta     RXTAIL
         sta     POLLMODE
         sta     CCMASK
+        sta     INMON
+        std     INFO+4          ; no console yet
+        std     INFO+6
+        std     GSP
+        std     GSP+2
         lds     #STACK
 ; the settings (MRAM), then the ACIA0, its interrupt, then every interrupt
         lbsr    set_load
@@ -260,6 +274,10 @@ rf1:    bra     rf1
 ; stack.  X = the information block.
 handover:
         clr     TXGUARD
+        clr     INMON
+        clrd
+        std     GSP
+        std     GSP+2
         lda     #LED_MON+P_CONS
         sta     PIA0
         lda     #VERSION
@@ -297,6 +315,9 @@ ho_z:   std     INFO+22
         std     INFO+26
         ldd     VIDH
         std     INFO+28
+        lbsr    font_load               ; set font, 0 : auto
+        lda     FONTV
+        sta     INFO+30
         ldx     #msg_booting
         lbsr    puts
         lda     INFO+1
@@ -309,7 +330,11 @@ ho_z:   std     INFO+22
         ldx     #INFO
         swi3
 
-c_boot: ldx     PTR
+c_boot: tst     INMON           ; a fresh start of a console needs a reset : its hooks and interrupts would stay
+        beq     bt_ok
+        ldx     #msg_waits
+        lbra    puts
+bt_ok:  ldx     PTR
         lbsr    skip
         lda     ,x
         beq     bt_auto
@@ -334,6 +359,94 @@ bt_none:
         ldx     #msg_nocons
         lbra    puts
 
+; ---------------------------------------------------------------- a console calls the monitor, cont goes back to it
+; The console calls this service (JSR $FFFF0038), in its 32-bit mode, on a stack of its own, with the reception of the ACIA0
+; open as at the hand-over and its own interrupt sources stopped.  IRQ and FIRQ are masked until cont.  The monitor never
+; changes the masks of the EIRQ, which cannot be read back (except after an error : ENI, as at the hand-over).  Every register
+; and vector is restored.  The operator may use the ACIA1, the SPI, the TWI, the link and the AMC windows.
+; Carry set on return : refused (the monitor is already there, or the caller is on the stack of the monitor).
+sv_monitor:
+        pshs    cc,a,b,e,f,dp,x,y,u
+        orcc    #$50
+        tst     INMON
+        bne     mo_no
+        cmps    #RAM4K
+        bhs     mo_no
+        sto     SAVO
+        sts     CSP
+        lds     #STACK
+        ldx     GSP             ; a program of g on the stack of the monitor : stay below what it will return to
+        beq     mo_st
+        tfr     x,s
+mo_st:
+        ldx     #HOOKS          ; its hooks : kept, then the monitor takes the ACIA0 and the exceptions (vectors 23 to 30)
+        ldy     #HSAVE
+        ldw     #31*4
+        tfm     x+,y+
+        ldx     #defaults+4*23
+        ldy     #HOOKS+4*23
+        ldw     #8*4
+        tfm     x+,y+
+        lda     AMC+$21
+        anda    #$04
+        sta     C1SAVE
+        lda     #1
+        sta     INMON
+        lbsr    acia_rxon
+        ldx     #msg_called
+        lbsr    puts
+        lda     #'A'
+        ldx     INFO+4
+        cmpx    #NORB
+        bne     mo_a
+        lda     #'B'
+mo_a:   lbsr    putc
+        ldx     #msg_cont
+        lbsr    puts
+        lbra    prompt
+mo_no:  puls    cc,a,b,e,f,dp,x,y,u
+        orcc    #$01
+        rts
+
+c_cont: tst     INMON
+        bne     co_go
+        ldx     #msg_nowait
+        lbra    puts
+co_go:  orcc    #$50
+        clr     INMON
+        lbsr    tx_drain
+        ldx     #HSAVE
+        ldy     #HOOKS
+        ldw     #31*4
+        tfm     x+,y+
+        lda     AMC+$21
+        anda    #$FB
+        ora     C1SAVE
+        sta     AMC+$21
+        lbsr    acia_rxon
+        ldo     SAVO
+        lds     CSP
+        puls    cc,a,b,e,f,dp,x,y,u
+        andcc   #$FE
+        rts
+
+; the reception of the ACIA0 by its interrupt, unless it is polled
+acia_rxon:
+        lda     POLLMODE
+        bne     ax9
+        lda     #RXCTRL
+        sta     ACIA
+ax9:    rts
+
+; Z set : X is the chip of the console that waits
+waiting:
+        tst     INMON
+        beq     wg_no
+        cmpx    INFO+4
+        rts
+wg_no:  andcc   #$FB
+        rts
+
 ; ---------------------------------------------------------------- command loop
 restart:                        ; after an error : the stack is loaded again
         lds     #STACK
@@ -341,6 +454,7 @@ restart:                        ; after an error : the stack is loaded again
         bne     rs1
         eni
 rs1:    lda     CCMASK
+        ora     INMON
         beq     prompt
         orcc    #$50            ; an IRQ or FIRQ without handler stays masked
 prompt:
@@ -1048,7 +1162,12 @@ c_go:   lbsr    atend
         stq     GOADR
 go1:    ldx     GOADR
         lbeq    syntax
+        ldy     GSP
+        pshs    y
+        sts     GSP
         jsr     ,x              ; a program that returns comes back to the prompt
+        puls    y
+        sty     GSP
         rts
 
 c_reset:
@@ -1056,7 +1175,8 @@ c_reset:
         stq     WDG
         lda     #$01
         sta     WDG+4
-rs9:    bra     rs9
+rs9:    lda     WDG+4           ; not a branch to itself, which stops the simulator
+        bra     rs9
 
 ; ---------------------------------------------------------------- tables and messages
 defaults:
@@ -1094,14 +1214,17 @@ commands:
         command n_set, c_set, 0
         command n_params, c_params, 0
         command n_boot, c_boot, 0
+        command n_cont, c_cont, 0
+        command n_continue, c_cont, 0
         command n_ls, c_ls, 0
         command n_cp, c_cp, 0
-        command n_spd, c_spd, 0
         command n_spd, c_spd, 0
         command n_reset, c_reset, 0
         .long   0
 
 n_boot:  .asciz "boot"
+n_cont:  .asciz "cont"
+n_continue: .asciz "continue"
 n_show:  .asciz "show"
 n_set:   .asciz "set"
 n_params: .asciz "params"
@@ -1129,13 +1252,17 @@ n_rx:    .asciz "rx"
 n_link:  .asciz "link"
 n_ls:    .asciz "ls"
 
-msg_banner:  .asciz "\r\n63F09 monitor, version 1\r\n"
+msg_banner:  .asciz "\r\n63F09 monitor, version 2\r\n"
 msg_wait:    .asciz "Press a key to stay in the monitor (2 s)...\r\n"
 msg_booting: .asciz "Booting console "
 msg_bootarg: .asciz "boot [A|B]\r\n"
 msg_nocons:  .asciz "No SRM console: monitor.\r\n"
 msg_stay:    .asciz "Monitor.\r\n"
 msg_prompt:  .asciz "63F09> "
+msg_called:  .asciz "\r\nMonitor: console "
+msg_cont:    .asciz " waits (cont)\r\n"
+msg_nowait:  .asciz "no console waits\r\n"
+msg_waits:   .asciz "a console waits: cont, or reset\r\n"
 msg_unknown: .asciz "unknown command: "
 msg_syntax:  .asciz "syntax error or missing argument (help)\r\n"
 msg_same:    .asciz "identical\r\n"
@@ -1154,7 +1281,7 @@ msg_help:    .ascii "d adr [n]           dump (Ctrl-C stops)\r\nrb|rw|rl|rq adr 
              .ascii "cmp src dst n       compare\r\ncrc adr n           CRC-32\r\nbac                 cores\r\ng [adr]             go\r\n"
              .ascii "win [n base mask attr]  AMC windows\r\nls                  load S-records\r\nrx adr              XMODEM into memory\r\n"
              .ascii "nor info|check      chips and consoles\r\nnor erase adr n     erase sectors\r\nnor prog adr src n  program from RAM\r\n"
-             .asciz "nor flash           write the inactive console (XMODEM)\r\nlink [on|off]       companion link (DDR4)\r\nboot [A|B]          start a console\r\nshow                settings\r\nset baud n          (at the next start)\r\nset flow rtscts|none\r\nset mac soc|cp addr\r\nset video WxH|auto\r\nparams erase|copy   parameters of the consoles (MRAM)\r\ncp info|link|rb..wq|d|f|crc|memtest|ls|rx|reset   the companion, through the ACIA1\r\nspd                 DDR4 modules (TWI)\r\nreset\r\n"
+             .asciz "nor flash           write the inactive console (XMODEM)\r\nlink [on|off]       companion link (DDR4)\r\nboot [A|B]          start a console\r\ncont                back to the console that called the monitor\r\nshow                settings\r\nset baud n          (at the next start)\r\nset flow rtscts|none\r\nset mac soc|cp addr\r\nset video WxH|auto\r\nset font 1|2|auto   size of the characters of the consoles\r\nparams erase|copy   parameters of the consoles (MRAM)\r\ncp info|link|rb..wq|d|f|crc|memtest|ls|rx|reset   the companion, through the ACIA1\r\nspd                 DDR4 modules (TWI)\r\nreset\r\n"
 
         .include "nor.s"
         .include "xfer.s"

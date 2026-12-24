@@ -1,7 +1,7 @@
 /*
  * testcon.c : test console.  It takes the hand-over of the monitor, starts the link to the companion and shows a banner on
  * the graphics output (1920 x 1080) with the Gallant font, through the alias of the SoC without MMU ($D0000000 : frame
- * memory, $E0000000 : registers).  Then it echoes what the ACIA0 receives.
+ * memory, $E0000000 : registers).  Then it echoes what the ACIA0 receives ; Ctrl-P calls the monitor (cont comes back).
  *
  * On a board, the HDMI transmitter (ADV7511, TWI of the SoC) must also be set : not done here.
  *
@@ -16,6 +16,7 @@
 void mon_putc(int c);
 void mon_puts(const char *s);
 char mon_getc(void);
+void mon_monitor(void);
 
 /* Information block of the monitor */
 struct info
@@ -33,6 +34,7 @@ struct info
     uint16_t    zone_size;
     uint16_t    video_width;        /* set video ; 0 : ask the screen */
     uint16_t    video_height;
+    uint8_t     font;               /* set font : 1, 2 ; 0 : by the density of the screen */
 };
 
 #define REG8(a)         (*(volatile uint8_t *) (a))
@@ -62,6 +64,10 @@ struct info
 static const struct video_mode  *mode;
 static uint16_t                 width, height;
 static uint32_t                 bpl;
+static uint8_t                  screen_cm;          /* width of the screen, 0 : unknown */
+
+/* Above this density (pixels per centimetre, about 127 dpi) the characters are doubled. */
+#define DENSE           50
 
 static uint32_t swap(uint32_t v)
 {
@@ -148,8 +154,9 @@ static int twi_get(uint8_t cmd)
     return -1;
 }
 
-/* The size of the preferred mode of the screen (first detailed timing of its EDID) ; 0 : read. */
-static int edid_size(uint16_t *w, uint16_t *h)
+/* The size of the preferred mode of the screen (first detailed timing of its EDID) and its width in centimetres (0 : not
+   said) ; 0 : read. */
+static int edid_size(uint16_t *w, uint16_t *h, uint8_t *cm)
 {
     static const uint8_t    head[8] = { 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0 };
 
@@ -191,7 +198,14 @@ static int edid_size(uint16_t *w, uint16_t *h)
         }
     }
 
-    if(sum != 0 || (edid[54] == 0 && edid[55] == 0))
+    if(sum != 0)
+    {
+        return -1;
+    }
+
+    *cm = edid[21];
+
+    if(edid[54] == 0 && edid[55] == 0)
     {
         return -1;
     }
@@ -221,10 +235,11 @@ static const char *choose_mode(const struct info *info)
 {
     const char  *from = "set video";
     uint16_t    w, h;
+    int         edid = edid_size(&w, &h, &screen_cm);
 
     mode = find_mode(info->video_width, info->video_height);
 
-    if(mode == 0 && edid_size(&w, &h) == 0)
+    if(mode == 0 && edid == 0)
     {
         mode = find_mode(w, h);
         from = "EDID";
@@ -428,7 +443,12 @@ int main(const struct info *info)
         {
             who[8] = info->console;
             who[27] = '0' + info->version;
-            scale = (width >= 1280) ? 2 : 1;
+            scale = info->font;
+
+            if(scale != 1 && scale != 2)
+            {
+                scale = (screen_cm != 0 && width > DENSE * screen_cm) ? 2 : 1;
+            }
             left = width / 20;
             step = 24 * scale;
 
@@ -447,6 +467,16 @@ int main(const struct info *info)
 
     for(;;)
     {
-        mon_putc(mon_getc());
+        char c = mon_getc();
+
+        if(c == 0x10)                           /* Ctrl-P */
+        {
+            mon_monitor();
+            mon_puts("Console again.\r\n");
+        }
+        else
+        {
+            mon_putc(c);
+        }
     }
 }

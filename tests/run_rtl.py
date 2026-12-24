@@ -11,6 +11,7 @@ import os, re, select, socket, subprocess, sys, tempfile, time, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+BIN = os.environ.get('BIN') or os.path.expanduser('~/cvs/gcc/build/bin')
 EMU = os.environ.get('SOC63F09') or os.path.expanduser('~/cvs/gcc/github/63F09-emulator/build/soc63f09')
 tmp = tempfile.mkdtemp()
 sock, nor = tmp + '/a0.sock', tmp + '/nor.bin'
@@ -21,8 +22,13 @@ with open(ROOT + '/build/testcon_a.img', 'rb') as f:
 with open(nor, 'wb') as f:
     f.write(img + b'\xff' * (0x100000 - len(img)))
 
+# the program of the sv_monitor check, in the internal RAM
+for c in ([BIN + '/m6809-unknown-elf-as', '-m63f09', HERE + '/ret.s', '-o', tmp + '/ret.o'],
+          [BIN + '/m6809-unknown-elf-ld', '-m', 'm6809soc', '-T', HERE + '/ram.ld', tmp + '/ret.o', '-o', tmp + '/ret.elf']):
+    subprocess.run(c, check=True)
+
 emu = subprocess.Popen([EMU, '--ncpus', '1', '--ticks', '0', '--ext', '0xF00000000:0x100000', '--nor', '0xF80000000:0x100000,file=' + nor,
-                        '--elf', ROOT + '/build/monitor.elf', '--acia', '0,socket=' + sock + ',wait'],
+                        '--elf', ROOT + '/build/monitor.elf', '--elf', tmp + '/ret.elf', '--acia', '0,socket=' + sock + ',wait'],
                        stdout=open(tmp + '/emu.log', 'w'), stderr=subprocess.STDOUT)
 while not os.path.exists(sock):
     if emu.poll() is not None:
@@ -63,11 +69,11 @@ def command(name, text, want, prompt=rb'63F09> $'):
 
 try:
     out = until(rb'\(2 s\)')
-    check('banner', '63F09 monitor, version 1' in out, out)
+    check('banner', '63F09 monitor, version 2' in out, out)
     line.sendall(b'x')
     out = until(rb'63F09> $')
     check('a key keeps the monitor', 'Monitor.' in out, out)
-    command('settings, RTS/CTS', 'show', r'^show\nbaud 115200, flow rtscts \(default\)\nthis session: RTS/CTS\nMAC SoC       not set\nMAC companion not set\n63F09> $')
+    command('settings, RTS/CTS', 'show', r'^show\nbaud 115200, flow rtscts \(default\)\nthis session: RTS/CTS\nMAC SoC       not set\nMAC companion not set\nvideo auto\nfont auto\n63F09> $')
     command('writes and dump', 'wl FFFC0100 31323334', r'63F09> $')
     command('byte', 'wb FFFC0104 35', r'63F09> $')
     command('dump', 'd FFFC0100 5', r'FFFC0100: 31 32 33 34 35 +12345\n')
@@ -92,6 +98,11 @@ try:
     command('unknown command', 'nimporte', r'unknown command: nimporte\n')
     out = command('help, a long output', 'help', r'help.*boot.*reset')
     check('no character repeated after it', until(rb'.{1}', 20) == '', out)
+    # sv_monitor and cont on the VHDL of the core : the program of tests/ret.s, loaded with the monitor
+    command('refused on the stack of the monitor', 'g FFFC1000', r' refused ')
+    command('a program calls the monitor', 'g FFFC1100', r'Monitor: console A waits \(cont\)\n63F09> $')
+    command('a command in between', 'bac', r'1 x 63F09')
+    command('cont : registers and vectors', 'cont', r' restored ')
     command('hand-over to the console', 'boot a', r'Booting console A\n.*Test console\n', rb'Test console[^$]*?\n(.*\n)+')
 finally:
     emu.terminate()

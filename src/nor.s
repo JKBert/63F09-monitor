@@ -603,6 +603,8 @@ nor_erase_cmd:
 er1:    ldx     ADR
         bsr     chip_of
         bcs     er_range
+        lbsr    waiting
+        beq     er_waits
         lbsr    nor_sector
         bcs     er_range
         ldy     SBEG
@@ -631,6 +633,10 @@ er_fail:
         ldx     #msg_norfail
         lbra    puts
 
+er_waits:
+        ldx     #msg_norwaits
+        lbra    puts
+
 nor_prog_cmd:                   ; nor prog adr src n
         lbsr    need
         stq     ADR
@@ -643,6 +649,8 @@ pr1:    lbsr    count
         ldx     ADR
         lbsr    chip_of
         bcs     er_range
+        lbsr    waiting
+        beq     er_waits
         ldy     ADR
         ldu     ADR2
         ldb     ,u+
@@ -661,6 +669,8 @@ nor_flash:
         clr     GEN+1
         clr     GEN+2
         clr     GEN+3
+        tst     INMON           ; a console waits : the other chip, whatever its generation, and newer than both
+        bne     flw
         tsta
         beq     fl1             ; none : console A, generation 1
         cmpx    #NORA
@@ -670,6 +680,24 @@ nor_flash:
         sty     GEN
         bra     fl1
 fl0:    ldy     GENB
+        sty     GEN
+        bra     fl1
+flw:    ldu     #NORB
+        ldx     INFO+4
+        cmpx    #NORA
+        beq     flw1
+        ldu     #NORA
+flw1:   lda     STATEA
+        cmpa    #3
+        bne     flw2
+        ldy     GENA
+        sty     GEN
+flw2:   lda     STATEB
+        cmpa    #3
+        bne     fl1
+        ldy     GENB
+        cmpy    GEN
+        bls     fl1
         sty     GEN
 fl1:    stu     FBASE
         ldy     GEN
@@ -955,6 +983,7 @@ msg_size:    .asciz " size 2^"
 msg_sector:  .asciz " sector "
 msg_confirm: .asciz "confirm (y/n)? "
 msg_range:   .asciz "not in the NOR\r\n"
+msg_norwaits: .asciz "this chip holds the console that waits\r\n"
 msg_norfail: .asciz "NOR operation failed\r\n"
 msg_flashq:  .asciz "this console will be erased and written; "
 msg_send:    .asciz "send the file with XMODEM (1K or 128)\r\n"

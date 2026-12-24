@@ -39,6 +39,11 @@ mon_puts:
         pshs    u
         jsr     $FFFF0020
         puls    u,pc
+        .globl  mon_monitor
+mon_monitor:                    ; the prompt of the monitor, returns after cont
+        pshs    u
+        jsr     $FFFF0038
+        puls    u,pc
         .globl  mon_getc
 mon_getc:
         pshs    u

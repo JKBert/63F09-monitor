@@ -126,7 +126,7 @@ def picture(name, shot, size):
     if (w, h) != size:
         return
     white, blue = (255, 255, 255), (0x10, 0x20, 0x60)
-    scale = 2 if w >= 1280 else 1
+    scale = 1                                           # the screens of the model : 53 cm, not dense
     wrong = sum(px(w // 20 + x, 112 + y) != (white if glyph[y // scale] & (0x8000 >> (x // scale)) else blue)
                 for y in range(22 * scale) for x in range(12 * scale))
     check(name + ' : band and first character',

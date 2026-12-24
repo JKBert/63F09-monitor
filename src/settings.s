@@ -4,6 +4,7 @@
 ;                bytes ; all zero : not set.  A property of the board : the monitor keeps it, both consoles read it
 ;   $0140        board : "VID1", width (2), height (2) of the screen, CRC-32 of these 8 bytes ; zero or wrong : auto (the
 ;                console asks the screen).  set video WxH|auto ; handed to the console in the information block
+;   $0180        board : "FNT1", size of the characters (0 auto, 1, 2), 3 zeros, CRC-32 of these 8 bytes.  set font
 ;   $1000-$47FF  parameters of console A ; $4800-$7FFF parameters of console B (their content belongs to the console)
 ; The MRAM sleeps between two uses : whoever uses it wakes it first (WAKE, then 400 us).
 ; Copyright (C) 2026 Dr. BERTRAND Joel, Claude
@@ -19,6 +20,8 @@ MACAT     = $0100
 VIDAT     = $0140
 VIDW      = $FFFCF748           ; 2 : width asked for, 0 : auto
 VIDH      = $FFFCF74A           ; 2 : height
+FONTV     = $FFFCF74C           ; 1 : size of the characters asked for, 0 : auto
+FONTAT    = $0180
 
 BAUD      = $FFFCF1D2           ; 2 : divisor in use at the next start
 FLOW      = $FFFCF1D4           ; 1 : flags
@@ -277,6 +280,81 @@ vid_save:
         lbsr    mr_write
         lbra    mr_sleep
 
+; ---------------------------------------------------------------- size of the characters of the consoles
+font_load:
+        lbsr    spi_init
+        lbsr    mr_wake
+        ldd     #FONTAT
+        ldx     #XBUF
+        ldy     #12
+        lbsr    mr_read
+        lbsr    mr_sleep
+        clr     FONTV
+        ldx     XBUF
+        cmpx    font_magic
+        bne     fo9
+        lbsr    vid_crc
+        ldx     CRC
+        cmpx    XBUF+8
+        bne     fo9
+        lda     XBUF+4
+        cmpa    #2
+        bhi     fo9
+        sta     FONTV
+fo9:    rts
+
+font_save:
+        ldx     font_magic
+        stx     XBUF
+        lda     FONTV
+        sta     XBUF+4
+        clr     XBUF+5
+        clr     XBUF+6
+        clr     XBUF+7
+        lbsr    vid_crc
+        ldx     CRC
+        stx     XBUF+8
+        lbsr    mr_wake
+        ldd     #FONTAT
+        ldx     #XBUF
+        ldy     #12
+        lbsr    mr_write
+        lbra    mr_sleep
+
+font_show:
+        lbsr    font_load
+        ldx     #msg_font
+        lbsr    puts
+        ldx     #n_auto
+        lda     FONTV
+        beq     fshow
+        ldx     #n_f1
+        cmpa    #1
+        beq     fshow
+        ldx     #n_f2
+fshow:    lbsr    puts
+        lbra    crlf
+
+; set font 1|2|auto
+se_font:
+        clrb
+        ldu     #n_auto
+        lbsr    argword
+        beq     sf1
+        incb
+        ldu     #n_f1
+        lbsr    argword
+        beq     sf1
+        incb
+        ldu     #n_f2
+        lbsr    argword
+        beq     sf1
+        ldx     #msg_fontarg
+        lbra    puts
+sf1:    stb     FONTV
+        bsr     font_save
+        bra     font_show
+
 ; "video WxH" or "video auto"
 vid_show:
         lbsr    vid_load
@@ -397,7 +475,8 @@ mac_show:
         ldu     #XBUF+10
         ldx     #msg_maccp
         lbsr    mac_line
-        lbra    vid_show
+        lbsr    vid_show
+        lbra    font_show
 
 ; set mac soc|cp hh:hh:hh:hh:hh:hh
 se_mac: ldu     #n_msoc
@@ -534,6 +613,9 @@ c_set:  ldu     #n_mac
         ldu     #n_video
         lbsr    argword
         lbeq    se_video
+        ldu     #n_font
+        lbsr    argword
+        lbeq    se_font
         ldu     #n_baud
         bsr     argword
         beq     se_baud
@@ -673,6 +755,7 @@ bauds:
 mr_magic:       .ascii "MON1"
 mac_magic:      .ascii "MAC1"
 vid_magic:      .ascii "VID1"
+font_magic:     .ascii "FNT1"
         .macro  videomode w, h
         .long   n_\w\()x\h
         .word   \w, \h
@@ -697,6 +780,11 @@ n_1920x1080:    .asciz "1920x1080"
 n_1920x1200:    .asciz "1920x1200"
 n_video:        .asciz "video"
 n_auto:         .asciz "auto"
+n_font:         .asciz "font"
+n_f1:           .asciz "1"
+n_f2:           .asciz "2"
+msg_font:       .asciz "font "
+msg_fontarg:    .asciz "set font 1|2|auto\r\n"
 msg_video:      .asciz "video "
 msg_vidarg:     .asciz "set video auto|640x480|800x600|1024x768|1280x720|1280x1024|1600x1200|1920x1080|1920x1200\r\n"
 n_mac:          .asciz "mac"
@@ -731,7 +819,7 @@ msg_default:    .asciz " (default)\r\n"
 msg_line:       .asciz "this session: no hardware flow control\r\n"
 msg_lineflow:   .asciz "this session: RTS/CTS\r\n"
 msg_next:       .asciz "saved, used from the next start\r\n"
-msg_setarg:     .asciz "set baud 9600..1500000 | set flow rtscts|none | set mac soc|cp address | set video mode|auto\r\n"
+msg_setarg:     .asciz "set baud 9600..1500000 | set flow rtscts|none | set mac soc|cp address | set video mode|auto | set font 1|2|auto\r\n"
 msg_paramsarg:  .asciz "params erase a|b | params copy a|b a|b\r\n"
 msg_done:       .asciz "done\r\n"
 msg_break:      .asciz "BREAK: MRAM settings ignored, 115200, no flow control\r\n"

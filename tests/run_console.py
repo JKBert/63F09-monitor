@@ -54,7 +54,7 @@ def pixels(path):
     return w, h, lambda x, y: tuple(out[y][x * bpp:x * bpp + 3])
 
 
-def run(images, typed, keys=b'hello'):
+def run(images, typed, keys=b'hello', screen=''):
     """images : {offset in the NOR: file of a console} ; typed : sent when the monitor starts.  Returns output, screenshot."""
     tmp = tempfile.mkdtemp()
     nor = bytearray(b'\xff' * 0x100000)
@@ -64,8 +64,8 @@ def run(images, typed, keys=b'hello'):
     shot = os.path.join(tmp, 'shot')
     ini = os.path.join(tmp, 's.ini')
     open(ini, 'w').write('set cpu extbase=F00000000\nset cpu extmem=16\nset amc nor=F80000000:100000\nset amc norfile=%s\n'
-                         'set comp enable\nload %s\nreset\nboot cpu\nscreenshot %s\nquit\n'
-                         % (os.path.join(tmp, 'nor.bin'), MON, shot))
+                         'set comp enable\n%sload %s\nreset\nboot cpu\nscreenshot %s\nquit\n'
+                         % (os.path.join(tmp, 'nor.bin'), screen, MON, shot))
     p = subprocess.Popen([SIM, ini], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          env=dict(os.environ, SDL_VIDEODRIVER='dummy'))
     log = b''
@@ -128,9 +128,17 @@ else:
     font = font[font.index('gallant['):]
     words = [int(v, 16) for v in re.findall(r'0x([0-9A-F]{4})', font)]
     glyph = words[(ord('6') - 32) * 22:(ord('6') - 31) * 22]
+    wrong = sum(px(96 + x, 112 + y) != (white if glyph[y] & (0x8000 >> x) else blue) for y in range(22) for x in range(12))
+    check('first character of the banner, size 1', not wrong, '%d pixels differ' % wrong)
+
+log, shot = run({0: image}, None, screen='set gfx monitor=1920x1080/13\n')
+if not shot:
+    check('dense screen', False, 'no screenshot')
+else:
+    w, h, px = pixels(shot)
     wrong = sum(px(96 + x, 112 + y) != (white if glyph[y // 2] & (0x8000 >> (x // 2)) else blue)
                 for y in range(44) for x in range(24))
-    check('first character of the banner', not wrong, '%d pixels differ' % wrong)
+    check('dense screen (13 inches) : size 2', not wrong, '%d pixels differ' % wrong)
 
 log, shot = run({0: image, 0x80000: newer}, None, b'')
 check('the newer of the two consoles boots', b'Booting console B' in log and b'are echoed.' in log, repr(log[-400:]))

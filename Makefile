@@ -38,6 +38,7 @@ test: all
 	python3 tests/run_cp.py
 	python3 tests/run_spd.py
 	python3 tests/run_video.py
+	python3 tests/run_return.py
 
 clean:
 	rm -rf build
