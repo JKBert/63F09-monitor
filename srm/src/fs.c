@@ -419,3 +419,65 @@ void type_file(int argc, char **argv)
         }
     }
 }
+
+/* ------------------------------------------------------------------ a whole file in memory */
+struct load
+{
+    uint8_t     *to;
+    uint32_t    n, max;
+};
+
+static int to_memory(const uint8_t *data, unsigned n, void *context)
+{
+    struct load *l = context;
+
+    if(n > l->max - l->n)
+    {
+        return 1;
+    }
+
+    memcpy(l->to + l->n, data, n);
+    l->n += n;
+    return 0;
+}
+
+/* [device] path, of at most max bytes, to address ; 0 : done, else a message is printed. */
+int load_file(int argc, char **argv, uint32_t address, uint32_t max, uint32_t *length, const char *usage)
+{
+    const struct filesystem *fs;
+    const char              *path;
+    struct load             l = { (uint8_t *) address, 0, max };
+    struct node             n;
+    int                     r;
+
+    fs = open_volume(argc, argv, &path, usage);
+
+    if(fs == 0)
+    {
+        return -1;
+    }
+
+    if(path == 0)
+    {
+        print("%s\n", usage);
+    }
+    else if(lookup(fs, path, &n) != 0)
+    {
+        print("%s: not found\n", path);
+    }
+    else if(n.type != FS_FILE || n.size > max)
+    {
+        print("%s: not a file, or too big\n", path);
+    }
+    else if((r = fs->read(&n, to_memory, &l)) != 0 || l.n != n.size)
+    {
+        print("%s: cannot be read\n", path);
+    }
+    else
+    {
+        *length = l.n;
+        return 0;
+    }
+
+    return -1;
+}

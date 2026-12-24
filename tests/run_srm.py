@@ -34,7 +34,7 @@ class Board:
         open(path('nor.bin'), 'wb').write(nor)
         after = 'screenshot %s\n' % path(screen) if screen else ''
         open(path('s.ini'), 'w').write(
-            'set cpu extbase=F00000000\nset cpu extmem=16\nset amc nor=F80000000:100000\nset amc norfile=%s\n'
+            'set cpu extbase=F00000000\nset cpu extmem=16\nset amc nor=F80000000:100000\nset amc norchips=2\nset amc norfile=%s\n'
             'set spi mramfile=%s\nset comp enable\n%sload %s\nreset\nboot cpu\n%squit\n'
             % (path('nor.bin'), path('mram.bin'), settings, MON, after))
         self.p = subprocess.Popen([SIM, path('s.ini')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

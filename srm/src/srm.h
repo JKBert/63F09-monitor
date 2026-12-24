@@ -86,6 +86,9 @@ uint32_t crc32(const void *p, size_t n);
 int set_variable(const char *name, const char *value);      /* 0 : done ; value NULL : cleared */
 int show_variable(const char *name);                        /* name NULL : all ; 0 : done */
 
+/* flash.c */
+void flash_console(int argc, char **argv);   /* flash [device] file : the other NOR */
+
 /* rtc.c */
 void show_date(void);
 int set_date(const char *day, const char *time);
@@ -114,5 +117,6 @@ int disk_read(const struct disk *d, uint64_t lba, unsigned count, uint32_t addre
 /* fs.c : the files of a disk */
 void list_files(int argc, char **argv);     /* ls [device] [path] */
 void type_file(int argc, char **argv);      /* cat [device] path */
+int load_file(int argc, char **argv, uint32_t address, uint32_t max, uint32_t *length, const char *usage);  /* 0 : done */
 
 #endif

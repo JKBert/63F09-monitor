@@ -124,8 +124,16 @@ at = damaged.find(b'vmunix')
 damaged[at] ^= 1
 other = gpt('other.img', [data('lost.img', bytes(lost)), data('damaged.img', bytes(damaged))])
 
+# the files of the consoles, on a FAT disk, one of them damaged
+consoles = fat('consoles.img', 16 << 20, '-F', '16', '-s', '4')
+for side in 'ab':
+    run('mcopy', '-i', consoles, os.path.join(ROOT, 'srm', 'build', 'srm_%s.img' % side), '::/srm_%s.img' % side)
+broken = bytearray(open(os.path.join(ROOT, 'srm', 'build', 'srm_b.img'), 'rb').read())
+broken[1000] ^= 1
+run('mcopy', '-i', consoles, data('broken', bytes(broken)), '::/broken.img')
+
 open(path('mram.bin'), 'wb').write(b'\xff' * 0x8000)
-b = Board('attach sata0 %s\nattach sata1 %s\nattach sata3 %s\n' % (disk, whole, other))
+b = Board('attach sata0 %s\nattach sata1 %s\nattach sata2 %s\nattach sata3 %s\n' % (disk, whole, consoles, other))
 check('the console starts', b.console(), repr(b.log[-300:]))
 
 
@@ -188,12 +196,35 @@ check('ls of bootdef_dev', 'vmunix' in out, out)
 out = b.cmd('ls')
 check('ls alone', 'boot' in names(out), out)
 check('no such partition', 'dka0.7: no such partition' in b.cmd('ls dka0.7'))
-check('no disk', 'dka2: no disk' in b.cmd('ls dka2'))
+check('no disk', 'cda1: not a disk' in b.cmd('ls cda1'))
 check('a wrong device', 'xyz: not a disk' in b.cmd('ls xyz /'))
 out = b.cmd('ls dka3.0 /boot')
 check('ods09 : the copy of the home block', 'taken from its copy' in out and 'vmunix' in out, out)
 out = b.cmd('ls dka3.1 /boot')
 check('ods09 : a damaged directory is refused', 'vmunix' not in out and ('cannot be read' in out or 'not found' in out), out)
+
+# ------------------------------------------------------------------ flash : the other NOR
+out = b.cmd('flash dka2 /broken.img')
+check('flash : a damaged image', 'bad CRC of the image ; nothing written' in out, out)
+out = b.cmd('flash dka2 /srm_a.img')
+check('flash : the image of the running chip', 'for the NOR A, the one which runs' in out, out)
+out = b.cmd('flash dka2 /boot/VMUNIX')
+check('flash : not a console', 'not the file of a console' in out, out)
+out = b.cmd('flash dka2 /srm_b.img', what=b'(y/n) ? ', timeout=600)
+check('flash : the question', 'NOR B now : no console' in out and 'SRM console' in out, out)
+out = b.cmd('n')
+check('flash : refused by the user', 'nothing written' in out and 'erasing' not in out, out)
+b.cmd('flash dka2 /srm_b.img', what=b'(y/n) ? ', timeout=600)
+out = b.cmd('y', timeout=900)
+check('flash : written', 'NOR B written, generation 1' in out, out)
+b.send(b'monitor\r')
+b.expect(b'63F09> ')
+b.send(b'reset\r')
+check('flash : the new console starts', b.console() and b'(NOR B)' in b.log[b.log.rfind(b'(2 s)'):], repr(b.log[-600:]))
+out = b.cmd('flash dka2 /srm_a.img', what=b'(y/n) ? ', timeout=600)
+check('flash : from B, the chip A', 'NOR A now : SRM console' in out and 'generation 0' in out, out)
+out = b.cmd('y', timeout=900)
+check('flash : A written', 'NOR A written, generation 2' in out, out)
 b.stop()
 
 print('%d checks, %d failed' % (checks, bad))

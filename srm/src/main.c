@@ -12,6 +12,7 @@ static void help(void)                          /* in the alphabetical order of 
           "clear variable                      back to its preset value\n"
           "deposit [-b|-w|-l|-q] addr value    write memory\n"
           "examine [-b|-w|-l|-q] addr [count]  read memory (hexadecimal)\n"
+          "flash [from-device] file            write the other NOR with a console file\n"
           "help                                this list\n"
           "ls [device] [path]                  list a directory (ODS/09, FAT)\n"
           "monitor                             ROM monitor (cont comes back)\n"
@@ -176,6 +177,7 @@ commands[] =
     { "show",    show },
     { "ls",      list_files },
     { "cat",     type_file },
+    { "flash",   flash_console },
     { "set",     set },
     { "clear",   clear },
     { "examine", examine },
