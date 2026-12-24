@@ -112,7 +112,7 @@ def run(screen, commands=None):
     return text, shots[0] if shots else None, float(clock.group(1)) if clock else 0.0
 
 
-font = open(os.path.join(ROOT, 'console', 'gallant.h')).read()
+font = open(os.path.join(ROOT, 'srm', 'src', 'gallant.h')).read()
 words = [int(v, 16) for v in re.findall(r'0x([0-9A-F]{4})', font[font.index('gallant['):])]
 glyph = words[(ord('6') - 32) * 22:(ord('6') - 31) * 22]
 

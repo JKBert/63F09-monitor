@@ -1,0 +1,105 @@
+/* srm.h : SRM console of the 63F09.  Copyright (C) 2026 Dr. BERTRAND Joel, Claude */
+#ifndef SRM_H
+#define SRM_H
+
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#define REG8(a)         (*(volatile uint8_t *) (a))
+#define REG32(a)        (*(volatile uint32_t *) (a))
+
+/* Information block of the monitor */
+struct info
+{
+    uint8_t     version;
+    uint8_t     console;            /* 'A' or 'B' */
+    uint16_t    bauddiv;
+    uint32_t    chip;
+    uint32_t    chip_size;
+    uint32_t    entry;
+    uint32_t    monitor_ram;
+    uint8_t     flags;
+    uint8_t     mram_select;
+    uint16_t    zone;               /* parameters of this console in the MRAM */
+    uint16_t    zone_size;
+    uint16_t    video_width;
+    uint16_t    video_height;
+    uint8_t     font;
+};
+
+extern const struct info *info;
+
+/* services of the monitor (crt0.s) */
+void mon_putc(int c);
+char mon_getc(void);
+int mon_kbhit(void);
+void mon_monitor(void);
+
+/* io.c */
+void put_char(char c);
+void print(const char *format, ...);        /* %s %c %d %u %x, width, 0 ; l for 32 bits is implied (int has 32 bits) */
+int interrupted(void);                      /* Ctrl-C typed */
+int get_line(char *line, int size);         /* 0 : Ctrl-C */
+int parse_hex(const char *s, uint64_t *v);  /* 0 : done */
+int parse_dec(const char *s, unsigned *v);
+
+#define VERSION     "0.1"
+
+/* banner.c */
+void banner(void);
+
+/* gfx.c */
+void gfx_logo(void);                        /* at the top left, with a border */
+void gfx_beside_logo(void);                 /* the next text on the right of the logo */
+void gfx_below_logo(void);
+int gfx_open(uint16_t video_width, uint16_t video_height, unsigned font);
+void gfx_putc(char c);
+int screen_present(void);                   /* an EDID is read */
+
+/* kbd.c : PS/2 keyboard of the SoC */
+void kbd_open(int french);
+int kbd_getc(void);                         /* -1 : nothing */
+void kbd_poll(void);                        /* keeps what is typed while the console works */
+int kbd_ctrlc(void);
+int kbd_present(void);
+
+/* serial.c : the ACIA1 on its outside port (the ACIA0 is the one of the monitor) */
+void acia1_open(void);
+void acia1_putc(char c);
+int acia1_getc(void);                       /* -1 : nothing */
+
+/* io.c : the console is the serial line or the screen and the keyboard */
+void console_select(void);                  /* from the variable console */
+int console_graphics(void);
+int console_on_acia0(void);                 /* 1 : what the monitor says is seen */
+void console_resume(void);                  /* after the monitor */
+char console_getc(void);
+
+/* nvram.c : MRAM and variables */
+const char *get_variable(const char *name); /* a variable of the console */
+void board_serial(char *s);                                             /* 17 bytes ; empty : not set */
+void board_mac(unsigned which, uint8_t *mac);                           /* 0 : SoC, 1 : companion */
+void board_display(uint16_t *width, uint16_t *height, unsigned *font);  /* set video, set font_size */
+uint32_t crc32(const void *p, size_t n);
+int set_variable(const char *name, const char *value);      /* 0 : done ; value NULL : cleared */
+int show_variable(const char *name);                        /* name NULL : all ; 0 : done */
+
+/* rtc.c */
+void show_date(void);
+int set_date(const char *day, const char *time);
+
+/* mem.c */
+void examine(int argc, char **argv);
+void deposit(int argc, char **argv);
+void test_memory(int argc, char **argv);
+
+/* dev.c */
+int link_start(void);                       /* 0 : up */
+int link_up(void);
+unsigned memory_size(void);                 /* DDR4 of the companion in MB, from the SPD ; 0 : unknown */
+void show_devices(void);
+void show_config(void);
+
+#endif

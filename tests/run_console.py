@@ -124,7 +124,7 @@ else:
     check('background and band', px(5, 5) == white and px(5, 70) == blue and px(1900, 200) == blue and px(5, 210) == white)
 
     # the first character of the banner against the font
-    font = open(os.path.join(ROOT, 'console', 'gallant.h')).read()
+    font = open(os.path.join(ROOT, 'srm', 'src', 'gallant.h')).read()
     font = font[font.index('gallant['):]
     words = [int(v, 16) for v in re.findall(r'0x([0-9A-F]{4})', font)]
     glyph = words[(ord('6') - 32) * 22:(ord('6') - 31) * 22]

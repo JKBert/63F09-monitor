@@ -1,0 +1,393 @@
+/* io.c : serial console of the SRM console.  Copyright (C) 2026 Dr. BERTRAND Joel, Claude */
+#include "srm.h"
+
+#define CTRL_C  3
+
+#define ON_ACIA0        1
+#define ON_ACIA1        2
+#define ON_SCREEN       4                       /* and the PS/2 keyboard */
+
+static int console = ON_ACIA0;                  /* one of the three */
+
+int console_graphics(void)
+{
+    return console == ON_SCREEN;
+}
+
+int console_on_acia0(void)
+{
+    return (console & ON_ACIA0) != 0;
+}
+
+static void raw_put(char c)
+{
+    if((console & ON_SCREEN) != 0)
+    {
+        gfx_putc(c);
+    }
+
+    if((console & ON_ACIA0) != 0)
+    {
+        mon_putc(c);
+    }
+
+    if((console & ON_ACIA1) != 0)
+    {
+        acia1_putc(c);
+    }
+}
+
+void put_char(char c)
+{
+    if(c == '\n')
+    {
+        raw_put('\r');
+    }
+
+    raw_put(c);
+}
+
+/* The console of the variable console.  auto : the screen and the keyboard when both are there, else the ACIA0, which also
+   serves when the screen cannot be had.  The ACIA1 only when it is asked for. */
+void console_select(void)
+{
+    const char  *v = get_variable("console");
+    int         automatic = (strcmp(v, "auto") == 0), graphics = (strcmp(v, "graphics") == 0);
+    int         french = (get_variable("keyboard")[0] == 'f');
+    uint16_t    w, h;
+    unsigned    font;
+
+    if(console == ON_SCREEN && (graphics || automatic))
+    {
+        kbd_open(french);                       /* the layout may have changed */
+        return;
+    }
+
+    acia1_open();
+
+    if((automatic || graphics) && link_start() == 0 && (graphics || (screen_present() && kbd_present())))
+    {
+        board_display(&w, &h, &font);
+
+        if(gfx_open(w, h, font) == 0)
+        {
+            kbd_open(french);
+            print("console on the screen (Enter here takes it back)\n");
+            console = ON_SCREEN;
+            return;
+        }
+    }
+
+    if(graphics)
+    {
+        print("no screen: the console stays on the ACIA0\n");
+    }
+
+    if(strcmp(v, "acia1") == 0)
+    {
+        if(console != ON_ACIA1)
+        {
+            print("console on the ACIA1 (Enter here takes it back)\n");
+            console = ON_ACIA1;
+        }
+    }
+    else if(console != ON_ACIA0)
+    {
+        console = ON_ACIA0;
+        print("console on the ACIA0\n");
+    }
+}
+
+void console_resume(void)
+{
+    acia1_open();                               /* the cp commands of the monitor use it */
+}
+
+/* What comes from the serial lines : the ACIA0, or the ACIA1 when it is the console.  Enter on the ACIA0 takes the console
+   back from the screen or the ACIA1, when nothing answers there. */
+static int serial_getc(void)
+{
+    if(mon_kbhit())
+    {
+        int c = (unsigned char) mon_getc();
+
+        if(console == ON_ACIA0)
+        {
+            return c;
+        }
+
+        if(c == '\r')
+        {
+            console = ON_ACIA0;
+            print("\nconsole on the ACIA0 until the next start\n>>> ");
+        }
+    }
+
+    return (console == ON_ACIA1) ? acia1_getc() : -1;
+}
+
+char console_getc(void)
+{
+    for(;;)
+    {
+        int c;
+
+        if(console == ON_SCREEN && (c = kbd_getc()) >= 0)
+        {
+            return (char) c;
+        }
+
+        if((c = serial_getc()) >= 0)
+        {
+            return (char) c;
+        }
+    }
+}
+
+static void put_number(uint32_t v, unsigned base, int width, char fill, int negative)
+{
+    char        digits[12];
+    int         n = 0;
+
+    do
+    {
+        digits[n++] = "0123456789ABCDEF"[v % base];
+        v /= base;
+    }
+    while(v != 0);
+
+    if(negative)
+    {
+        digits[n++] = '-';
+    }
+
+    for(; width > n; width--)
+    {
+        put_char(fill);
+    }
+
+    while(n > 0)
+    {
+        put_char(digits[--n]);
+    }
+}
+
+void print(const char *format, ...)
+{
+    va_list     a;
+
+    va_start(a, format);
+
+    for(; *format != '\0'; format++)
+    {
+        int     width = 0, left = 0;
+        char    fill = ' ';
+
+        if(*format != '%')
+        {
+            put_char(*format);
+            continue;
+        }
+
+        format++;
+
+        if(*format == '-')
+        {
+            left = 1;
+            format++;
+        }
+
+        if(*format == '0')
+        {
+            fill = '0';
+            format++;
+        }
+
+        while(*format >= '0' && *format <= '9')
+        {
+            width = 10 * width + (*format++ - '0');
+        }
+
+        switch(*format)
+        {
+            case 's':
+            {
+                const char  *s = va_arg(a, const char *);
+                int         n = (int) strlen(s);
+
+                while(!left && width-- > n)
+                {
+                    put_char(' ');
+                }
+
+                while(*s != '\0')
+                {
+                    put_char(*s++);
+                }
+
+                while(left && width-- > n)
+                {
+                    put_char(' ');
+                }
+
+                break;
+            }
+
+            case 'c':
+                put_char((char) va_arg(a, int));
+                break;
+
+            case 'd':
+            {
+                int v = va_arg(a, int);
+
+                put_number(v < 0 ? (uint32_t) -v : (uint32_t) v, 10, width, fill, v < 0);
+                break;
+            }
+
+            case 'u':
+                put_number(va_arg(a, uint32_t), 10, width, fill, 0);
+                break;
+
+            case 'x':
+                put_number(va_arg(a, uint32_t), 16, width, fill, 0);
+                break;
+
+            default:
+                put_char(*format);
+                break;
+        }
+    }
+
+    va_end(a);
+}
+
+int interrupted(void)
+{
+    int c;
+
+    if(console == ON_SCREEN)
+    {
+        return kbd_ctrlc();
+    }
+
+    while((console & ON_ACIA0) != 0 && mon_kbhit())
+    {
+        if(mon_getc() == CTRL_C)
+        {
+            return 1;
+        }
+    }
+
+    while((console & ON_ACIA1) != 0 && (c = acia1_getc()) >= 0)
+    {
+        if(c == CTRL_C)
+        {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+int get_line(char *line, int size)
+{
+    int n = 0;
+
+    for(;;)
+    {
+        char c = console_getc();
+
+        if(c == '\r')
+        {
+            break;
+        }
+
+        if(c == CTRL_C)
+        {
+            print("^C\n");
+            return 0;
+        }
+
+        if(c == 8 || c == 127)
+        {
+            if(n > 0)
+            {
+                n--;
+                print("\b \b");
+            }
+        }
+        else if(c == 21)                        /* Ctrl-U */
+        {
+            for(; n > 0; n--)
+            {
+                print("\b \b");
+            }
+        }
+        else if(c >= ' ' && n < size - 1)
+        {
+            line[n++] = c;
+            put_char(c);
+        }
+    }
+
+    line[n] = '\0';
+    print("\n");
+    return 1;
+}
+
+int parse_hex(const char *s, uint64_t *v)
+{
+    int n = 0;
+
+    *v = 0;
+
+    if(*s == '$')
+    {
+        s++;
+    }
+
+    for(; *s != '\0'; s++, n++)
+    {
+        unsigned d;
+
+        if(*s >= '0' && *s <= '9')
+        {
+            d = *s - '0';
+        }
+        else if((*s | 0x20) >= 'a' && (*s | 0x20) <= 'f')
+        {
+            d = (*s | 0x20) - 'a' + 10;
+        }
+        else
+        {
+            return -1;
+        }
+
+        *v = (*v << 4) | d;
+    }
+
+    return (n > 0 && n <= 16) ? 0 : -1;
+}
+
+int parse_dec(const char *s, unsigned *v)
+{
+    *v = 0;
+
+    if(*s == '\0')
+    {
+        return -1;
+    }
+
+    for(; *s != '\0'; s++)
+    {
+        if(*s < '0' || *s > '9' || *v > 100000000U)
+        {
+            return -1;
+        }
+
+        *v = 10 * *v + (unsigned) (*s - '0');
+    }
+
+    return 0;
+}
