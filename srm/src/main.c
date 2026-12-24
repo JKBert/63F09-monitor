@@ -11,6 +11,7 @@ static void help(void)                          /* in the alphabetical order of 
     print("boot [device] [-file path] [-flags f] load a kernel (and its modules) and start it\n"
           "cat [device] path                   show a text file\n"
           "clear variable                      back to its preset value\n"
+          "continue                            go back to the system which called halt\n"
           "deposit [-b|-w|-l|-q] addr value    write memory\n"
           "examine [-b|-w|-l|-q] addr [count]  read memory (hexadecimal)\n"
           "flash [from-device] file            write the other NOR with a console file\n"
@@ -232,16 +233,11 @@ static void auto_boot(void)
     boot_command(1, argv);
 }
 
-int main(const struct info *block)
+static void command_loop(void)
 {
     static char     line[128];
     char            *argv[ARGS];
     unsigned        i;
-
-    info = block;
-    console_select();
-    banner();
-    auto_boot();
 
     for(;;)
     {
@@ -300,6 +296,24 @@ int main(const struct info *block)
             continue;
         }
 
+        if(strcmp(argv[0], "continue") == 0 || strcmp(argv[0], "c") == 0)
+        {
+            if(console_halted())
+            {
+                return;
+            }
+
+            print("continue: no system is halted\n");
+            continue;
+        }
+
+        if(console_halted() && (strcmp(argv[0], "boot") == 0 || strcmp(argv[0], "b") == 0 || strcmp(argv[0], "test") == 0
+                                || strcmp(argv[0], "monitor") == 0))
+        {
+            print("%s: a system is halted (continue, or restart)\n", argv[0]);
+            continue;
+        }
+
         if(strcmp(argv[0], "help") == 0 || strcmp(argv[0], "?") == 0)
         {
             help();
@@ -318,5 +332,29 @@ int main(const struct info *block)
         {
             print("unknown command: %s (help)\n", argv[0]);
         }
+    }
+}
+
+/* called by halt_entry (crt0.s), on the stack of the console */
+void halted_console(void)
+{
+    console_halt();
+    print("\nhalted by the system (continue)\n");
+    command_loop();
+    print("continuing\n");
+    console_continue();
+}
+
+int main(const struct info *block)
+{
+    info = block;
+    console_select();
+    banner();
+    auto_boot();
+
+    command_loop();                             /* it returns only for a halted system */
+
+    for(;;)
+    {
     }
 }

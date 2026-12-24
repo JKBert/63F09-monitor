@@ -9,6 +9,60 @@
 
 static int console = ON_ACIA0;                  /* one of the three */
 
+static int      halted;                         /* a system is stopped : the ACIA0 is polled, no interrupt */
+static uint8_t  link_saved;
+
+#define LINK_CTRL       REG8(0xFFFE1021)        /* bit 2 : the ACIA1 to its outside port */
+
+int console_halted(void)
+{
+    return halted;
+}
+
+/* A character of the ACIA0, -1 : none : by the monitor, or polled. */
+static int line0_getc(void)
+{
+    if(halted)
+    {
+        return acia0_getc();
+    }
+
+    return mon_kbhit() ? (unsigned char) mon_getc() : -1;
+}
+
+/* The system has called halt : the console takes its devices back. */
+void console_halt(void)
+{
+    uint16_t    w, h;
+    unsigned    font;
+
+    halted = 1;
+    link_saved = LINK_CTRL & 0x04;
+    LINK_CTRL = LINK_CTRL | 0x04;
+    acia0_open();
+    acia1_open();
+
+    if(console == ON_SCREEN)
+    {
+        board_display(&w, &h, &font);
+
+        if(gfx_open(w, h, font) == 0)
+        {
+            kbd_open(get_variable("keyboard")[0] == 'f');
+        }
+        else
+        {
+            console = ON_ACIA0;
+        }
+    }
+}
+
+void console_continue(void)
+{
+    LINK_CTRL = (uint8_t) ((LINK_CTRL & ~0x04) | link_saved);
+    halted = 0;
+}
+
 int console_graphics(void)
 {
     return console == ON_SCREEN;
@@ -28,7 +82,14 @@ static void raw_put(char c)
 
     if((console & ON_ACIA0) != 0)
     {
-        mon_putc(c);
+        if(halted)
+        {
+            acia0_putc(c);
+        }
+        else
+        {
+            mon_putc(c);
+        }
     }
 
     if((console & ON_ACIA1) != 0)
@@ -107,10 +168,10 @@ void console_resume(void)
    back from the screen or the ACIA1, when nothing answers there. */
 static int serial_getc(void)
 {
-    if(mon_kbhit())
-    {
-        int c = (unsigned char) mon_getc();
+    int c = line0_getc();
 
+    if(c >= 0)
+    {
         if(console == ON_ACIA0)
         {
             return c;
@@ -271,9 +332,9 @@ int interrupted(void)
         return kbd_ctrlc();
     }
 
-    while((console & ON_ACIA0) != 0 && mon_kbhit())
+    while((console & ON_ACIA0) != 0 && (c = line0_getc()) >= 0)
     {
-        if(mon_getc() == CTRL_C)
+        if(c == CTRL_C)
         {
             return 1;
         }

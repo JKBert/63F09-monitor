@@ -332,6 +332,30 @@ static void information(struct boot_info *b, uint32_t kernel_end, const char *de
         }
     }
 
+    b->flags |= (screen_present() ? BOOT_HAS_SCREEN : 0) | (kbd_present() ? BOOT_HAS_KEYBOARD : 0);
+    b->halt = (uint32_t) halt_entry;
+    b->smp_start = info->version >= 3 ? 0xFFFCF3D4UL : 0;
+    b->reserved[0].start = 0xFFFC0000UL;
+    b->reserved[0].size = 0x10000UL;
+    b->reserved[1].start = work_area();
+    b->reserved[1].size = WORK_SIZE;
+
+    for(i = 0; i < BOOT_SLOTS; i++)
+    {
+        uint32_t id = link_up() ? REG32(0xE0000000UL + 0x8000UL * i) : 0xFFFFFFFFUL;    /* little-endian */
+
+        b->slot_id[i] = (id << 24) | ((id & 0xFF00) << 8) | ((id >> 8) & 0xFF00) | (id >> 24);
+    }
+
+    if(console_graphics())
+    {
+        b->screen_frame = 0xD0000000UL;
+        b->screen_registers = 0xE0008000UL;
+        gfx_describe(&b->screen_width, &b->screen_height, &b->screen_stride);
+    }
+
+    b->nor_console = info->chip;
+    b->mram_variables = 0x0200;
     board_mac(0, b->mac_soc);
     board_mac(1, b->mac_cmp);
     b->size = (uint32_t) (s - (char *) b);

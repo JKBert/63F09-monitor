@@ -55,6 +55,7 @@ void gfx_logo(void);                        /* at the top left, with a border */
 void gfx_beside_logo(void);                 /* the next text on the right of the logo */
 void gfx_below_logo(void);
 int gfx_open(uint16_t video_width, uint16_t video_height, unsigned font);
+void gfx_describe(uint32_t *width, uint32_t *height, uint32_t *stride);     /* the screen as set */
 void gfx_putc(char c);
 int screen_present(void);                   /* an EDID is read */
 
@@ -65,13 +66,22 @@ void kbd_poll(void);                        /* keeps what is typed while the con
 int kbd_ctrlc(void);
 int kbd_present(void);
 
+/* main.c */
+void halted_console(void);                  /* the prompt until continue */
+
 /* serial.c : the ACIA1 on its outside port (the ACIA0 is the one of the monitor) */
 void acia1_open(void);
 void acia1_putc(char c);
 int acia1_getc(void);                       /* -1 : nothing */
+void acia0_open(void);                      /* the ACIA0 polled, for a halted system */
+void acia0_putc(char c);
+int acia0_getc(void);
 
 /* io.c : the console is the serial line or the screen and the keyboard */
 void console_select(void);                  /* from the variable console */
+int console_halted(void);                   /* a system is stopped */
+void console_halt(void);
+void console_continue(void);
 int console_graphics(void);
 int console_on_acia0(void);                 /* 1 : what the monitor says is seen */
 void console_resume(void);                  /* after the monitor */
@@ -113,6 +123,7 @@ uint32_t work_area(void);
 void boot_command(int argc, char **argv);   /* boot [device] [-file path] [-flags f] */
 
 /* crt0.s */
+void halt_entry(void);                      /* for the system which was booted : boot.h */
 void enter_kernel(uint32_t entry, const void *information, uint32_t magic) __attribute__((noreturn));
 
 /* dev.c */

@@ -23,6 +23,11 @@ The segments go to the addresses of the ELF (DDR4), the modules after them on 4 
 the 4 MiB at the top of the memory which the CPU reaches (at 2 MiB when its size is unknown) : nothing is loaded there. The
 kernel starts with every interrupt masked, Q = `$63F09B00`, X = the information block of `srm/src/boot.h`.
 
+The information block is the HWRPB of the machine : memory and reserved regions, processors, peripherals, screen, MAC
+addresses. The booted system has its own drivers and needs no service of the console. It may give the machine back with the
+`halt` address of the HWRPB (`continue` returns), and start its other cores through `smp_start` (monitor version 3, which
+parks the cores other than 0). The conditions are written in `boot.h`.
+
 `set auto_action boot` : at each start the console boots after 5 seconds, unless Ctrl-C is typed.
 
 ## SRM console : still to do
@@ -30,4 +35,4 @@ kernel starts with every interrupt masked, Q = `$63F09B00`, X = the information 
 - **DDR4 geometry** (not needed yet, not to be forgotten) : the memory controller of the companion is built for one geometry. The
   console will have to read the SPD (ranks, width of the chips) and reload the FPGA with the image which fits (63F73) before any
   use of the DDR4. Today it only takes the size from the SPD.
-- `boot` from the network (TFTP ; the device names and the way to give the addresses are to be decided) ; `continue`.
+- `boot` from the network (TFTP ; the device names and the way to give the addresses are to be decided).

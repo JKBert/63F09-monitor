@@ -51,6 +51,33 @@ mon_monitor:                    ; the prompt of the monitor, returns after cont
         jsr     $FFFF0038
         puls    u,pc
 
+; The halt of a system booted by the console (boot.h) : JSR to here, on a stack of the system, MMU off, 32-bit mode, IRQ, FIRQ and
+; EIRQ masked, the other cores stopped.  The console prompts ; continue returns with every register as it was.  EIRQ stay masked.
+        .globl  halt_entry
+halt_entry:
+        pshs    cc,a,b,e,f,dp,x,y,u
+        orcc    #$50
+        dii
+        tfr     v,x
+        pshs    x
+        sto     >halt_o
+        sts     >halt_s
+        lds     #STACK
+        clra
+        tfr     a,dp
+        jsr     halted_console
+        lds     >halt_s
+        ldo     >halt_o
+        puls    x
+        tfr     x,v
+        puls    cc,a,b,e,f,dp,x,y,u
+        rts
+
+        .section .bss
+halt_s: .space  4
+halt_o: .space  8
+        .text
+
 ; void enter_kernel(uint32_t entry, const void *information, uint32_t magic) : every interrupt masked, X = information,
 ; Q = magic, and the kernel.  It does not come back.
         .globl  enter_kernel

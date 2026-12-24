@@ -505,6 +505,13 @@ void gfx_below_logo(void)
 }
 
 /* The screen set up and cleared ; font : 1, 2, 0 by the density of the screen.  0 : done. */
+void gfx_describe(uint32_t *w, uint32_t *h, uint32_t *stride)
+{
+    *w = width;
+    *h = height;
+    *stride = bpl;
+}
+
 int gfx_open(uint16_t video_width, uint16_t video_height, unsigned font)
 {
     choose_mode(video_width, video_height);

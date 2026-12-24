@@ -37,7 +37,7 @@ E_CRC     = 4
 E_IRQ     = 5
 E_FLASH   = 6
 
-VERSION   = 2
+VERSION   = 3
 BAUDDIV   = 12                  ; 24 MHz / (16 * 13) = 115385 bauds
 RXCTRL    = $95                 ; 8N1, /16, reception interrupt
 POLLCTRL  = $15
@@ -103,6 +103,7 @@ HSAVE     = $FFFCF340           ; 124 : the hooks of a console that waits (sv_mo
 CSP       = $FFFCF3C0           ; 4 : its stack pointer
 INMON     = $FFFCF3C4           ; 1 : a console waits : cont returns to it
 C1SAVE    = $FFFCF3C5           ; 1 : its bit 2 of LINK_CTRL (the ACIA1)
+SMPGO     = $FFFCF3D4           ; 4 : where a core other than 0 goes (written by a system before it starts it), 0 : wait
 SAVO      = $FFFCF3C8           ; 8 : its O
 GSP       = $FFFCF3D0           ; 4 : the stack at the g in progress, 0 : none ; sv_monitor works below it
 RXBUF     = $FFFCF200           ; 256
@@ -132,6 +133,17 @@ services:
 _start:
         ldmd    #$39            ; must be the first instruction
         orcc    #$50
+; every core starts from the reset vector : only the core 0 runs the monitor.  The others touch nothing (no stack, no RAM of
+; the monitor written) and go where the system says, X = that address, MD = $39, every interrupt masked.
+        lda     BAC+1           ; the bit of this core
+        cmpa    #$01
+        beq     core0
+core_wait:
+        ldx     >SMPGO
+        beq     core_wait
+        jmp     ,x
+core0:
+        sta     BAC             ; the others stopped (after a reset which left them started)
         clr     WDG+4           ; after a reset by the watchdog it stays armed, with the same short time
 ; the LEDs before anything that can fail ; no stack, no RAM
         clr     PIA0_CR         ; the direction register
@@ -169,6 +181,8 @@ rt2:    tfr     b,e
         clrd
         std     GOADR
         std     GOADR+2
+        std     SMPGO
+        std     SMPGO+2
         sta     RXHEAD
         sta     RXTAIL
         sta     POLLMODE
@@ -1252,7 +1266,12 @@ n_rx:    .asciz "rx"
 n_link:  .asciz "link"
 n_ls:    .asciz "ls"
 
-msg_banner:  .asciz "\r\n63F09 monitor, version 2\r\n"
+.if VERSION > 9
+        .error  "the banner writes one digit of VERSION"
+        .endif
+msg_banner:  .ascii "\r\n63F09 monitor, version "
+             .byte  '0' + VERSION
+             .asciz "\r\n"
 msg_wait:    .asciz "Press a key to stay in the monitor (2 s)...\r\n"
 msg_booting: .asciz "Booting console "
 msg_bootarg: .asciz "boot [A|B]\r\n"

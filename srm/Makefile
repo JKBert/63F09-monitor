@@ -1,4 +1,5 @@
 # SRM console of the 63F09 : one image for each NOR chip
+VERSION := $(shell sed -n 's/^\#define VERSION *"\(.*\)"/\1/p' src/srm.h)
 BIN ?= $(HOME)/cvs/gcc/build/bin
 CC   = $(BIN)/m6809-unknown-elf-gcc
 AS   = $(BIN)/m6809-unknown-elf-as
@@ -27,7 +28,7 @@ build/srm_b.img: BASE = 0x80080040
 build/srm_%.img: $(OBJS) console.ld ../tools/mkconsole.py
 	$(CC) -m63f09hf -nostdlib -T console.ld -Wl,--defsym,BASE=$(BASE) $(OBJS) -lc -lgcc -o build/srm_$*.elf
 	$(OC) -O binary build/srm_$*.elf build/srm_$*.bin
-	python3 ../tools/mkconsole.py -a $(BASE) -l "SRM console 0.1" build/srm_$*.bin $@
+	python3 ../tools/mkconsole.py -a $(BASE) -l "SRM console $(VERSION)" build/srm_$*.bin $@
 
 # the NOR with the console A, for srm_720p.ini (the monitor is built by the Makefile above)
 run: all

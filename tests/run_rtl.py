@@ -69,7 +69,7 @@ def command(name, text, want, prompt=rb'63F09> $'):
 
 try:
     out = until(rb'\(2 s\)')
-    check('banner', '63F09 monitor, version 2' in out, out)
+    check('banner', '63F09 monitor, version 3' in out, out)
     line.sendall(b'x')
     out = until(rb'63F09> $')
     check('a key keeps the monitor', 'Monitor.' in out, out)

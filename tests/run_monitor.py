@@ -57,7 +57,7 @@ def check(name, ok, out=''):
 
 # nothing on the line : after 2 s, no console, the LEDs, the prompt
 out = run('', '63F09> ')
-check('wait without a key', 'No SRM console' in out and '63F09 monitor, version 2' in out, out)
+check('wait without a key', 'No SRM console' in out and '63F09 monitor, version 3' in out, out)
 m = re.search(r'Time:\s*(\d+)', out)
 print('    instructions until the prompt : %s' % (m.group(1) if m else '?'))
 
@@ -82,7 +82,7 @@ for name, want in [('LEDs : monitor, NOR absent', r'rb FFFEF000\nC2\n'),
                    ('compare, same', r'cmp FFFC0300 FFFC0400 10\nidentical\n'),
                    ('compare, different', r'FFFC0305 AA FFFC0405 00\n'),
                    ('BAC', r'MHz: 01 01 [0-9A-F]{2} 03 64\n'),
-                   ('services, hook, interrupt input', r'g FFFC1000\n2 services HZ'),
+                   ('services, hook, interrupt input', r'g FFFC1000\n3 services HZ'),
                    ('TRAP of a LDMD after S', r'vector 18 .*illegal instruction'),
                    ('prompt after the trap', r'rl FFFC2000\n113D3139\n'),
                    ('unknown command', r'unknown command: nimporte\n'),

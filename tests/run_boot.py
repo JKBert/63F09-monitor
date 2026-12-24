@@ -85,7 +85,7 @@ def value(out, name):
 out = booted('', ['set bootdef_dev dka0', 'set boot_file /boot/kernel', 'set boot_osflags -s', 'boot'])
 check('a kernel alone starts', 'KERNEL' in out and 'END' in out, out)
 check('magic in Q and in the block', value(out, 'magic') == 0x63F09B00 and value(out, 'binfo') == 0x63F09B00
-      and value(out, 'version') == 1, out)
+      and value(out, 'version') == 2, out)
 check('IRQ and FIRQ masked', (value(out, 'cc') or 0) & 0x50 == 0x50, out)
 check('data and bss of the kernel', value(out, 'data') == 'data' and value(out, 'bss') == 0, out)
 check('the variables', value(out, 'osflags') == '-s' and value(out, 'device') == 'dka0'
@@ -116,6 +116,37 @@ if len(mods) == 2:
           and mods[1][3] == '/boot/a server -x 2', out)
     check('aligned, after the kernel', int(mods[0][0], 16) >= value(out, 'end') and int(mods[0][0], 16) % 4096 == 0
           and int(mods[1][0], 16) % 4096 == 0 and value(out, 'info') >= int(mods[1][0], 16) + len(server), out)
+
+# ------------------------------------------------------------------ the HWRPB, the second core
+out = booted('', ['boot dka0 /boot/multiboot -flags smp'])
+check('HWRPB : halt, second cores', 0x80000040 <= value(out, 'halt') < 0x80080000 and value(out, 'smp') == 0xFFFCF3D4, out)
+check('HWRPB : reserved regions', value(out, 'res0') == 0xFFFC0000 and value(out, 'res0size') == 0x10000
+      and value(out, 'res1') == 0x00200000 and value(out, 'res1size') == 0x00400000, out)
+check('HWRPB : slots, screen, NOR, MRAM', value(out, 'slot9') == 0x50513637 and (value(out, 'slot15') >> 16) == 0x63F7
+      and value(out, 'frame') == 0 and value(out, 'nor') == 0x80000000 and value(out, 'mramvar') == 0x200, out)
+check('the second core starts where the system says', value(out, 'core1') == 0x5A and value(out, 'core1x') == 1, out)
+
+# ------------------------------------------------------------------ halt, then continue
+b = Board(drives)
+b.console()
+out = b.cmd('boot dka0 /boot/kernel -flags halt', timeout=300)
+check('halt : the console prompts', 'halted by the system (continue)' in out and out.rstrip().endswith('>>>'), out)
+out = b.cmd('show boot_file')
+check('halted : the commands work', 'boot_file' in out and '>>>' in out, out)
+out = b.cmd('ls dka0 /boot')
+check('halted : the disks are read', 'initrd.img' in out, out)
+for c in ('boot', 'test mem quick', 'monitor'):
+    check('halted : %s is refused' % c, 'a system is halted' in b.cmd(c))
+out = b.cmd('continue', timeout=120)
+check('continue : back to the system, registers kept', 'continuing' in out and value(out, 'lost') == 0, out)
+check('a second halt', 'halted by the system' in out, out)
+out = b.cmd('c', what=b'END\r\n', timeout=120)
+check('a second continue', value(out, 'lost2') == 0 and 'RESUMED' in out, out)
+b.stop()
+b = Board(drives)
+b.console()
+check('continue without a system', 'no system is halted' in b.cmd('continue'))
+b.stop()
 
 # ------------------------------------------------------------------ with the memory known (SPD), from the screen variables
 run('python3', os.path.join(ROOT, 'tools', 'mkspd.py'), '4096', path('spd.bin'))

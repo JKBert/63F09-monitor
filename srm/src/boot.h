@@ -9,10 +9,15 @@
 #include <stdint.h>
 
 #define BOOT_MAGIC          0x63F09B00UL
-#define BOOT_VERSION        1
+#define BOOT_VERSION        2
 
 #define BOOT_FPU_SHARED     0x01                /* flags */
 #define BOOT_COMPANION      0x02                /* the link to the companion is up */
+#define BOOT_HAS_SCREEN     0x04                /* a screen answers (EDID) */
+#define BOOT_HAS_KEYBOARD   0x08                /* a PS/2 keyboard answers */
+
+#define BOOT_RESERVED       4
+#define BOOT_SLOTS          16
 
 #define BOOT_ACIA0          0                   /* console */
 #define BOOT_ACIA1          1
@@ -25,6 +30,21 @@ struct boot_module
     uint32_t    reserved;
 };
 
+struct boot_region
+{
+    uint32_t    start, size;                    /* 0, 0 : unused entry */
+};
+
+/* The HWRPB of this machine.
+
+   halt : JSR to this address gives the machine to the console, which prompts ; "continue" returns after the JSR with every
+   register as it was.  Before : MMU off, 32-bit mode as received, supervisor, a stack, IRQ, FIRQ and EIRQ masked, the other
+   cores stopped, no transfer of the disks in progress.  After : EIRQ are still masked, and the system sets again the devices
+   it uses (ACIA0, screen, keyboard, disks) : the console has used them.  The reserved regions must not have been written.
+
+   smp_start : every core starts from the reset vector, in the monitor ; a core other than 0 goes to the address written here
+   (physical, 32 bits), with X = that address, MD = $39, no stack, every interrupt masked.  Write it, then set the bit of the
+   core in the register 0 of the BAC.  One core at a time.  0 : the monitor does not do this. */
 struct boot_info
 {
     uint32_t    magic, version;
@@ -41,6 +61,15 @@ struct boot_info
     uint32_t    modules;                        /* address of the table of struct boot_module */
     uint32_t    free_from;                      /* first byte after the kernel, the modules and this block */
     uint8_t     mac_soc[8], mac_cmp[8];         /* 6 bytes used */
+    uint32_t    halt;
+    uint32_t    smp_start;
+    struct boot_region  reserved[BOOT_RESERVED];    /* [0] internal RAM (monitor, console), [1] buffers of the console */
+    uint32_t    slot_id[BOOT_SLOTS];            /* register 0 of each slot of the companion ; $FFFFFFFF : no block, or no link */
+    uint32_t    screen_frame;                   /* 0 : the console is not on the screen ; 24 bits by pixel */
+    uint32_t    screen_registers;
+    uint32_t    screen_width, screen_height, screen_stride;
+    uint32_t    nor_console;                    /* base of the NOR chip of the running console */
+    uint32_t    mram_variables;                 /* address of the variables in the MRAM ("CNS1") */
 };
 
 #endif
