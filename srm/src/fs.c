@@ -20,28 +20,52 @@ struct search
 	uint64_t id;
 };
 
-static char
-lower(char c)
+static uint32_t
+lower(uint32_t c)
 {
-	return (c >= 'A' && c <= 'Z') ? (char) (c + 32) : c;
+	return ((c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7))
+			? c + 32 : c;
 }
 
 static int
 match(const char *name, uint64_t id, void *context)
 {
 	struct search *s = context;
-	unsigned i;
+	const uint8_t *a = (const uint8_t *) name;
+	const uint8_t *b = (const uint8_t *) s->name;
+	unsigned left = (unsigned) strlen(name);
+	unsigned i = 0;
 
-	for(i = 0; i < s->length; i++)
+	/* by characters : a path typed is in Latin-1, a name of a disk in UTF-8
+	   or in Latin-1 */
+	while(i < s->length && left != 0)
 	{
-		if (s->fold ? lower(name[i]) != lower(s->name[i]) : name[i] !=
-				s->name[i])
+		uint32_t x;
+		uint32_t y;
+		unsigned used = utf8_next(a, left, &x);
+		unsigned typed = utf8_next(b + i, s->length - i, &y);
+
+		if (used == 0)
+		{
+			used = 1;
+		}
+
+		if (typed == 0)
+		{
+			typed = 1;
+		}
+
+		if (s->fold ? lower(x) != lower(y) : x != y)
 		{
 			return 0;
 		}
+
+		a += used;
+		left -= used;
+		i += typed;
 	}
 
-	if (name[i] != '\0')
+	if (i < s->length || left != 0)
 	{
 		return 0;
 	}
@@ -303,11 +327,23 @@ collect(const char *name, uint64_t id, void *context)
 static void
 print_name(const char *name)
 {
-	for(; *name != '\0'; name++)
-	{
-		uint8_t c = (uint8_t) *name;
+	const uint8_t *p = (const uint8_t *) name;
+	unsigned left = (unsigned) strlen(name);
 
-		put_char((c < ' ' || c == 127) ? '?' : (char) c);
+	while(left != 0)
+	{
+		uint32_t c;
+		unsigned used = utf8_next(p, left, &c);
+
+		if (used == 0)
+		{
+			used = 1;				/* cut : read as Latin-1 */
+		}
+
+		put_char((c < ' ' || (c >= 127 && c < 0xA0) || c > 0xFF)
+				? '?' : (char) c);
+		p += used;
+		left -= used;
 	}
 }
 
@@ -428,27 +464,71 @@ list_files(int argc, char **argv)
 }
 
 /* ------------------------------------------------------------------ cat */
+/* A file on the console : UTF-8, or Latin-1.  A sequence may be cut between two
+   calls. */
+struct typed
+{
+	uint8_t part[4];
+	unsigned n;
+	char last;
+};
+
+static void
+type_code(struct typed *t, uint32_t c)
+{
+	if (c == '\r')
+	{
+		return;
+	}
+
+	if (c < ' ' && c != '\n' && c != '\t')
+	{
+		c = '.';
+	}
+
+	t->last = (char) (c > 0xFF ? '?' : c);
+	put_char(t->last);
+}
+
+/* end : no more byte will come */
+static void
+type_pending(struct typed *t, int end)
+{
+	while(t->n != 0)
+	{
+		uint32_t c;
+		unsigned used = utf8_next(t->part, t->n, &c);
+		unsigned i;
+
+		if (used == 0)
+		{
+			if (!end)
+			{
+				return;
+			}
+
+			used = 1;
+		}
+
+		type_code(t, c);
+		t->n -= used;
+
+		for(i = 0; i < t->n; i++)
+		{
+			t->part[i] = t->part[i + used];
+		}
+	}
+}
+
 static int
 to_console(const uint8_t *data, unsigned n, void *context)
 {
-	char *last = context;
+	struct typed *t = context;
 
 	while(n-- > 0)
 	{
-		char c = (char) *data++;
-
-		if (c == '\r')
-		{
-			continue;
-		}
-
-		if ((uint8_t) c < ' ' && c != '\n' && c != '\t')
-		{
-			c = '.';
-		}
-
-		put_char(c);
-		*last = c;
+		t->part[t->n++] = *data++;
+		type_pending(t, 0);
 	}
 
 	return interrupted();
@@ -460,7 +540,7 @@ type_file(int argc, char **argv)
 	const struct filesystem *fs;
 	const char *path;
 	struct node n;
-	char last = '\n';
+	struct typed typed = {{0}, 0, '\n'};
 
 	fs = open_volume(argc, argv, &path, "cat [device] path");
 
@@ -483,13 +563,16 @@ type_file(int argc, char **argv)
 	}
 	else
 	{
-		if (fs->read(&n, to_console, &last) < 0)
+		if (fs->read(&n, to_console, &typed) < 0)
 		{
+			type_pending(&typed, 1);
 			print("\n%s: cannot be read", path);
-			last = 0;
+			typed.last = 0;
 		}
 
-		if (last != '\n')
+		type_pending(&typed, 1);
+
+		if (typed.last != '\n')
 		{
 			print("\n");
 		}

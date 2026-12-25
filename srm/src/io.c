@@ -86,13 +86,8 @@ console_on_acia0(void)
 }
 
 static void
-raw_put(char c)
+serial_put(char c)
 {
-	if ((console & ON_SCREEN) != 0)
-	{
-		gfx_putc(c);
-	}
-
 	if ((console & ON_ACIA0) != 0)
 	{
 		if (halted)
@@ -111,9 +106,121 @@ raw_put(char c)
 	}
 }
 
+static void
+raw_put(char u)
+{
+	if ((console & ON_SCREEN) != 0)
+	{
+		gfx_putc(u);
+	}
+
+	if (u < 0x80)
+	{
+		serial_put(u);
+	}
+	else
+	{
+		serial_put((char) (0xC0 | (u >> 6)));
+		serial_put((char) (0x80 | (u & 0x3F)));
+	}
+}
+
+/* The character at s (n bytes, 1 at least) : its code, and the bytes it takes.
+   A byte which does not start a sequence of UTF-8 is one of Latin-1.  0 : the
+   sequence goes on after the n bytes. */
+unsigned
+utf8_next(const uint8_t *s, unsigned n, uint32_t *code)
+{
+	uint32_t v = s[0];
+	uint32_t least;
+	unsigned length;
+	unsigned i;
+
+	*code = v;
+
+	if (v < 0xC2 || v > 0xF4)
+	{
+		return 1;
+	}
+
+	length = v >= 0xF0 ? 4 : v >= 0xE0 ? 3 : 2;
+	least = length == 4 ? 0x10000 : length == 3 ? 0x800 : 0x80;
+	v &= 0x3FU >> (length - 1);
+
+	for(i = 1; i < length; i++)
+	{
+		if (i == n)
+		{
+			return 0;
+		}
+
+		if ((s[i] & 0xC0) != 0x80)
+		{
+			return 1;
+		}
+
+		v = (v << 6) | (s[i] & 0x3F);
+	}
+
+	/* a longer form than needed, or no character : not UTF-8 */
+	if (v < least || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF))
+	{
+		return 1;
+	}
+
+	*code = v;
+	return length;
+}
+
+/* A byte of a serial line : the character it completes, -1 : none.  What is not
+   Latin-1 is dropped. */
+static int
+serial_byte(uint8_t b)
+{
+	static uint8_t part[4];
+	static unsigned n;
+	uint32_t code;
+	unsigned used;
+
+	if (b < 0x80)
+	{
+		n = 0;
+		return b;
+	}
+
+	if ((b & 0xC0) != 0x80)
+	{
+		n = 0;
+	}
+
+	if (n == 0 && (b < 0xC2 || b > 0xF4))
+	{
+		return -1;
+	}
+
+	part[n++] = b;
+	used = utf8_next(part, n, &code);
+
+	if (used == 0)
+	{
+		return -1;
+	}
+
+	n = 0;
+	return (used > 1 && code >= 0xA0 && code <= 0xFF) ? (int) code : -1;
+}
+
+/* The characters of the console are those of Latin-1 ; the serial lines speak
+   UTF-8.  The controls of 0x80 to 0x9F, which a terminal obeys, are not
+   written. */
 void
 put_char(char c)
 {
+	if (c >= 0x80 && c < 0xA0)
+	{
+		c = '?';
+	}
+
 	if (c == '\n')
 	{
 		raw_put('\r');
@@ -221,7 +328,7 @@ console_getc(void)
 			return (char) c;
 		}
 
-		if ((c = serial_getc()) >= 0)
+		if ((c = serial_getc()) >= 0 && (c = serial_byte((uint8_t) c)) >= 0)
 		{
 			return (char) c;
 		}
@@ -414,7 +521,7 @@ get_line(char *line, int size)
 				print("\b \b");
 			}
 		}
-		else if (c >= ' ' && n < size - 1)
+		else if (c >= ' ' && (c < 0x80 || c >= 0xA0) && n < size - 1)
 		{
 			line[n++] = c;
 			put_char(c);

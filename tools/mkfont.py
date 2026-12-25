@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""mkfont.py gallant12x22.h gallant.h : the ASCII characters of the Gallant font (the one of the Sun consoles), from the file of
+"""mkfont.py gallant12x22.h gallant.h : the characters of Latin-1 of the Gallant font (the one of the Sun consoles), from the file of
 NetBSD (sys/dev/wsfont/gallant12x22.h), with its licence.  12 x 22 pixels, 2 bytes per line, bit 15 = leftmost pixel.
 
   Copyright (C) 2026 Dr. BERTRAND Joël, Claude
 """
 import re, sys
 
-FIRST, LAST = 32, 126
+FIRST, LAST = 32, 255
 text = open(sys.argv[1], encoding='latin-1').read()
 licence = re.search(r'(/\*\s*\n \* Copyright.*?\*/)', text, re.S).group(1)
 data = text[re.search(r'gallant12x22_data\[\] = \{', text).end():text.rindex('};')]

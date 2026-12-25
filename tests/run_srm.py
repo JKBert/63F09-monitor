@@ -177,7 +177,8 @@ b.stop()
 # ------------------------------------------------------------------ screen and keyboard from the start
 font = open(os.path.join(ROOT, 'srm', 'src', 'gallant.h')).read()
 words = [int(v, 16) for v in re.findall(r'0x([0-9A-F]{4})', font[font.index('gallant['):])]
-glyphs = {tuple(words[22 * i:22 * i + 22]): chr(32 + i) for i in range(len(words) // 22)}
+# the first code wins : the unbreakable space is drawn as the space
+glyphs = {tuple(words[22 * i:22 * i + 22]): chr(32 + i) for i in reversed(range(len(words) // 22))}
 
 
 def read_screen(name, scale):
@@ -260,11 +261,16 @@ check('scrolling', text is not None and len(text) == (1024 - 32) // 22 and '>>> 
 text, w, h = screen_session('s3', '', ['set keyboard fr', 'qz;'], 1)
 all_text = '\n'.join(text or [])
 check('French layout', 'unknown command: awm' in all_text, all_text[-500:])
-# the German layout : y and z are exchanged, the key of the minus gives the sharp s (nothing), slash is the key of -
+# the German layout : y and z are exchanged, the key of the minus gives the sharp s, slash is the key of -
 open(path('mram.bin'), 'wb').write(b'\xff' * 0x8000)
 text, w, h = screen_session('s4', '', ['set keyboard de', 'yz-/'], 1)
 all_text = '\n'.join(text or [])
-check('German layout', 'unknown command: zy-' in all_text, all_text[-500:])
+check('German layout', 'unknown command: zy\xdf-' in all_text, all_text[-500:])
+# accents : in French, the keys 2 and 0 and the dead circumflex of the key [ followed by e
+open(path('mram.bin'), 'wb').write(b'\xff' * 0x8000)
+text, w, h = screen_session('s5', '', ['set keyboard fr', '2[e0'], 1)
+all_text = '\n'.join(text or [])
+check('accents and a dead key', 'unknown command: \xe9\xea\xe0' in all_text, all_text[-500:])
 
 # ------------------------------------------------------------------ automatic choice : what is there
 open(path('mram.bin'), 'wb').write(b'\xff' * 0x8000)

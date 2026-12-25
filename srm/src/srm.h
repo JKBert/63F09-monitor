@@ -40,6 +40,7 @@ void mon_monitor(void);
 
 /* io.c */
 void put_char(char c);
+unsigned utf8_next(const uint8_t *s, unsigned n, uint32_t *code);
 /* %s %c %d %u %x, width, 0 ; l for 32 bits is implied (int has 32 bits) */
 void print(const char *format, ...);
 int interrupted(void);			/* Ctrl-C typed */

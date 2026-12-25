@@ -360,7 +360,7 @@ cell(unsigned x, unsigned y, char c)
 	unsigned i;
 	unsigned j;
 
-	if ((unsigned char) c < GALLANT_FIRST || (unsigned char) c > GALLANT_LAST)
+	if ((unsigned char) c < GALLANT_FIRST)
 	{
 		c = ' ';
 	}
