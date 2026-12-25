@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""run_usb.py [-v] : the USB of the companion, for the SRM console on SIMH :
+the disk dku (show device, ls, cat, boot) and the boot keyboard behind the
+hub, what it types read back from the screen.
+
+  Copyright (C) 2026 Dr. BERTRAND Joël, Claude
+"""
+import os, re, shutil, subprocess, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+# the board of run_srm.py, without its checks
+source = open(os.path.join(HERE, 'run_srm.py'), encoding='utf-8').read()
+exec(source[:source.index('def disk_image')])
+
+CROSS = os.environ.get('CROSS') or os.path.expanduser(
+    '~/cvs/gcc/build/bin/m6809-unknown-elf-')
+
+
+def tool(*command):
+    subprocess.run(command, check=True, capture_output=True)
+
+
+open(path('note.txt'), 'wb').write(b'a note on the disk under the PCIe\n')
+tool(CROSS + 'gcc', '-m63f09hf', '-Os', '-ffreestanding', '-nostdlib',
+     '-I' + os.path.join(ROOT, 'srm', 'src'), '-Wl,-Ttext=0x1000000',
+     '-Wl,-e,_start', os.path.join(HERE, 'kernel', 'start.s'),
+     os.path.join(HERE, 'kernel', 'kernel.c'), '-lc', '-lgcc',
+     '-o', path('kernel'))
+# a disk of 40 MB : one partition of FAT16 at the sector 2048
+open(path('fat.img'), 'wb').truncate(32 * 1024 * 1024)
+tool(shutil.which('mkfs.fat') or '/usr/sbin/mkfs.fat', '-F', '16', path('fat.img'))
+tool('mcopy', '-i', path('fat.img'), path('note.txt'), '::note.txt')
+tool('mcopy', '-i', path('fat.img'), path('kernel'), '::kernel')
+disk = bytearray(40 * 1024 * 1024)
+fat = open(path('fat.img'), 'rb').read()
+disk[2048 * 512:2048 * 512 + len(fat)] = fat
+disk[446:462] = bytes([0, 0, 0, 0, 0x0E, 0, 0, 0]) \
+    + (2048).to_bytes(4, 'little') + (len(fat) // 512).to_bytes(4, 'little')
+disk[510:512] = b'\x55\xaa'
+open(path('disk.img'), 'wb').write(disk)
+# the reader of the screen of run_srm.py
+exec(source[source.index("font = open("):source.index('def screen_session')])
+open(path('mram.bin'), 'wb').write(b'\xff' * 0x8000)
+STICK = 'attach usb1 %s\n' % path('disk.img')
+
+b = Board(STICK)
+b.console()
+out = b.cmd('show device')
+check('the disk on the USB', re.search(r'dku3 +40 MB +SIMH +63F09 USB DISK', out),
+      out)
+check('its partition', re.search(r'dku3\.0 +32 MB', out), out)
+out = b.cmd('ls dku3.0 /')
+check('ls on the disk', 'note.txt' in out.lower(), out)
+out = b.cmd('cat dku3.0 /note.txt')
+check('cat on the disk', 'under the PCIe' in out, out)
+out = b.cmd('ls dku2')
+check('a port without a disk', 'dku2: no disk' in out, out)
+out = b.cmd('ls dku9')
+check('a unit too high', 'not a disk' in out, out)
+out = b.cmd('show device')
+check('again, after the commands', 'dku3.0' in out, out)
+out = b.cmd('boot dku3.0 -file /kernel', what=b'END\r\n', timeout=300)
+check('boot from the USB', 'KERNEL' in out and 'END' in out, out)
+b.stop()
+
+b = Board('set usb nohub\n' + STICK)
+b.console()
+out = b.cmd('ls dku3')
+check('nothing on the root port', 'dku3: no disk' in out, out)
+b.stop()
+
+# HID usages of a text : letters, space, enter
+def usages(text):
+    table = {' ': 0x2C, '\r': 0x28, '.': 0x37, '-': 0x2D}
+    return [table.get(c, ord(c) - ord('a') + 4) for c in text]
+
+
+def typed(name, settings, lines, extra=''):
+    """the console on the screen with the USB keyboard only ; the keys are
+    pressed once the console says where it is"""
+    presses = ';'.join(['set usb press=%X' % u for u in usages(lines)] + ['go'])
+    b = Board('set ps2 nokeyboard\nset gfx monitor=1280x1024\n' + settings
+              + 'expect "takes it back" %s\n' % presses, name)
+    ok = b.expect(b'Enter here takes it back')
+    time.sleep(20)
+    b.stop()
+    text = read_screen(name, 1)[0]
+    return ok, '\n'.join(text or []), b
+
+
+ok, text, b = typed('k1', '', 'show boot\r')
+check('a USB keyboard : the console on the screen', ok, repr(b.log[-300:]))
+check('typed on the USB keyboard', '>>> show boot' in text, text[-800:])
+open(path('mram.bin'), 'wb').write(b'\xff' * 0x8000)
+b = Board('set ps2 nokeyboard\nset usb nokeyboard\nset gfx monitor=1280x1024\n')
+ok = b.console()
+check('no keyboard at all : the serial line', ok and b'on the screen' not in b.log,
+      repr(b.log[-300:]))
+b.stop()
+
+print('%d checks, %d failed' % (checks, bad))
+sys.exit(1 if bad else 0)

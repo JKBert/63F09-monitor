@@ -252,7 +252,7 @@ check('the banner on the screen', '63F09 SRM console V0.1' in all_text, all_text
 check('typed on the PS/2 keyboard', '>>> show console' in all_text and re.search(r'console +graphics', all_text), all_text[:800])
 check('shift', 'unknown command: Help?' in all_text, all_text[-600:])
 check('the cursor after the prompt', text and text[-1] == '>>> _', repr((text or [''])[-1]))
-text, w, h = screen_session('s2', '', ['help', 'help', 'help', 'help', 'help', 'show date'], 1)
+text, w, h = screen_session('s2', '', ['help', 'help', 'help', 'help', 'help', 'show date'], 1, wait=40)
 all_text = '\n'.join(text or [])
 check('scrolling', text is not None and len(text) == (1024 - 32) // 22 and '>>> show date' in all_text
       and '63F09 SRM console V' not in all_text, '%d lines\n%s' % (len(text or []), all_text[-600:]))
@@ -264,7 +264,7 @@ check('French layout', 'unknown command: awm' in all_text, all_text[-500:])
 # ------------------------------------------------------------------ automatic choice : what is there
 open(path('mram.bin'), 'wb').write(b'\xff' * 0x8000)
 for name, settings, screen in (('screen and keyboard', 'set gfx monitor=1280x1024\n', True),
-                               ('screen without keyboard', 'set gfx monitor=1280x1024\nset ps2 nokeyboard\n', False),
+                               ('screen without keyboard', 'set gfx monitor=1280x1024\nset ps2 nokeyboard\nset usb nokeyboard\n', False),
                                ('no screen', 'set gfx monitor=none\n', False)):
     b = Board(settings)
     started = b.console() if not screen else None

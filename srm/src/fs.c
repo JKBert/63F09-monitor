@@ -1,495 +1,565 @@
-/* fs.c : ls and cat over the file systems of a disk : names, paths, symbolic links.
+/* fs.c : ls and cat over the file systems of a disk : names, paths, symbolic
+   links.
    Copyright (C) 2026 Dr. BERTRAND Joel, Claude */
-#include "fs.h"
+#include "net.h"
 
 #define PATH_MAX        512
 #define DEPTH           32
 #define LINKS           8
 #define ENTRIES         4096
 
-static const struct filesystem *const filesystems[] = { &ods09_fs, &fat_fs };
+static const struct filesystem *const filesystems[] =
+		{ &ods09_fs, &fat_fs, &iso_fs };
 
 struct search
 {
-    const char  *name;
-    unsigned    length;
-    int         fold, found;
-    uint64_t    id;
+	const char *name;
+	unsigned length;
+	int fold;
+	int found;
+	uint64_t id;
 };
 
-static char lower(char c)
+static char
+lower(char c)
 {
-    return (c >= 'A' && c <= 'Z') ? (char) (c + 32) : c;
+	return (c >= 'A' && c <= 'Z') ? (char) (c + 32) : c;
 }
 
-static int match(const char *name, uint64_t id, void *context)
+static int
+match(const char *name, uint64_t id, void *context)
 {
-    struct search   *s = context;
-    unsigned        i;
+	struct search *s = context;
+	unsigned i;
 
-    for(i = 0; i < s->length; i++)
-    {
-        if(s->fold ? lower(name[i]) != lower(s->name[i]) : name[i] != s->name[i])
-        {
-            return 0;
-        }
-    }
+	for(i = 0; i < s->length; i++)
+	{
+		if (s->fold ? lower(name[i]) != lower(s->name[i]) : name[i] !=
+				s->name[i])
+		{
+			return 0;
+		}
+	}
 
-    if(name[i] != '\0')
-    {
-        return 0;
-    }
+	if (name[i] != '\0')
+	{
+		return 0;
+	}
 
-    s->id = id;
-    s->found = 1;
-    return 1;
+	s->id = id;
+	s->found = 1;
+	return 1;
 }
 
 struct gather
 {
-    char        *p;
-    unsigned    n, size;
+	char *p;
+	unsigned n;
+	unsigned size;
 };
 
-static int gather_bytes(const uint8_t *data, unsigned n, void *context)
+static int
+gather_bytes(const uint8_t *data, unsigned n, void *context)
 {
-    struct gather *g = context;
+	struct gather *g = context;
 
-    while(n-- > 0 && g->n < g->size - 1)
-    {
-        g->p[g->n++] = (char) *data++;
-    }
+	while(n-- > 0 && g->n < g->size - 1)
+	{
+		g->p[g->n++] = (char) *data++;
+	}
 
-    g->p[g->n] = '\0';
-    return 0;
+	g->p[g->n] = '\0';
+	return 0;
 }
 
 /* The target of a link into target (PATH_MAX bytes) ; 0 : read. */
-static int link_target(const struct filesystem *fs, const struct node *n, char *target)
+static int
+link_target(const struct filesystem *fs, const struct node *n, char *target)
 {
-    struct gather g = { target, 0, PATH_MAX };
+	struct gather g = { target, 0, PATH_MAX };
 
-    target[0] = '\0';
-    return (n->size >= PATH_MAX || fs->read(n, gather_bytes, &g) != 0) ? -1 : 0;
+	target[0] = '\0';
+	return (n->size >= PATH_MAX || fs->read(n, gather_bytes, &g) != 0) ? -1 : 0;
 }
 
 /* The node of a path, links followed.  0 : found. */
-static int lookup(const struct filesystem *fs, const char *path, struct node *n)
+static int
+lookup(const struct filesystem *fs, const char *path, struct node *n)
 {
-    static char     left[PATH_MAX], target[PATH_MAX];
-    uint64_t        stack[DEPTH];
-    unsigned        depth = 0, links = 0;
-    char            *p = left;
+	static char left[PATH_MAX];
+	static char target[PATH_MAX];
+	uint64_t stack[DEPTH];
+	unsigned depth = 0;
+	unsigned links = 0;
+	char *p = left;
 
-    if(strlen(path) >= PATH_MAX)
-    {
-        return -1;
-    }
+	if (fs == &tftp_fs)			/* the server finds the file */
+	{
+		return net_find(path, n);
+	}
 
-    strcpy(left, path);
-    stack[0] = fs->root();
+	if (strlen(path) >= PATH_MAX)
+	{
+		return -1;
+	}
 
-    for(;;)
-    {
-        struct search   s;
+	strcpy(left, path);
+	stack[0] = fs->root();
 
-        while(*p == '/')
-        {
-            p++;
-        }
+	for(;;)
+	{
+		struct search s;
 
-        if(*p == '\0')
-        {
-            return fs->stat(stack[depth], n);
-        }
+		while(*p == '/')
+		{
+			p++;
+		}
 
-        s.name = p;
+		if (*p == '\0')
+		{
+			return fs->stat(stack[depth], n);
+		}
 
-        for(s.length = 0; p[s.length] != '\0' && p[s.length] != '/'; s.length++)
-        {
-        }
+		s.name = p;
 
-        p += s.length;
+		for(s.length = 0; p[s.length] != '\0' && p[s.length] != '/'; s.length++)
+		{
+		}
 
-        if(s.length == 1 && s.name[0] == '.')
-        {
-            continue;
-        }
+		p += s.length;
 
-        if(s.length == 2 && s.name[0] == '.' && s.name[1] == '.')
-        {
-            depth -= (depth > 0);
-            continue;
-        }
+		if (s.length == 1 && s.name[0] == '.')
+		{
+			continue;
+		}
 
-        s.fold = fs->fold;
-        s.found = 0;
+		if (s.length == 2 && s.name[0] == '.' && s.name[1] == '.')
+		{
+			depth -= (depth > 0);
+			continue;
+		}
 
-        if(fs->directory(stack[depth], match, &s) != 0 || !s.found || fs->stat(s.id, n) != 0)
-        {
-            return -1;
-        }
+		s.fold = fs->fold;
+		s.found = 0;
 
-        if(n->type == FS_LINK)
-        {
-            size_t l, rest = strlen(p);
+		if (fs->directory(stack[depth], match, &s) != 0 || !s.found ||
+				fs->stat(s.id, n) != 0)
+		{
+			return -1;
+		}
 
-            if(++links > LINKS || link_target(fs, n, target) != 0 || (l = strlen(target)) + rest >= PATH_MAX)
-            {
-                return -1;
-            }
+		if (n->type == FS_LINK)
+		{
+			size_t l;
+			size_t rest = strlen(p);
 
-            memmove(left + l, p, rest + 1);
-            memcpy(left, target, l);
-            p = left;
+			if (++links > LINKS || link_target(fs, n, target) != 0 ||
+					(l = strlen(target)) + rest >= PATH_MAX)
+			{
+				return -1;
+			}
 
-            if(left[0] == '/')
-            {
-                depth = 0;
-            }
+			memmove(left + l, p, rest + 1);
+			memcpy(left, target, l);
+			p = left;
 
-            continue;
-        }
+			if (left[0] == '/')
+			{
+				depth = 0;
+			}
 
-        if(*p == '\0')
-        {
-            return 0;
-        }
+			continue;
+		}
 
-        if(n->type != FS_DIR || depth + 1 >= DEPTH)
-        {
-            return -1;
-        }
+		if (*p == '\0')
+		{
+			return 0;
+		}
 
-        stack[++depth] = s.id;
-    }
+		if (n->type != FS_DIR || depth + 1 >= DEPTH)
+		{
+			return -1;
+		}
+
+		stack[++depth] = s.id;
+	}
 }
 
-/* [device] [path] ; without device, the variable bootdef_dev.  The disk is opened and its file system mounted. */
-static const struct filesystem *open_volume(int argc, char **argv, const char **path, const char *usage)
+/* [device] [path] ; without device, the variable bootdef_dev. The disk is
+   opened and its file system mounted. */
+static const struct filesystem *
+open_volume(int argc, char **argv, const char **path, const char *usage)
 {
-    const char          *device = 0;
-    unsigned            i;
+	const char *device = 0;
+	unsigned i;
 
-    *path = 0;
+	*path = 0;
 
-    for(i = 1; i < (unsigned) argc; i++)
-    {
-        if(argv[i][0] == '/' && *path == 0)
-        {
-            *path = argv[i];
-        }
-        else if(device == 0 && *path == 0)
-        {
-            device = argv[i];
-        }
-        else
-        {
-            print("%s\n", usage);
-            return 0;
-        }
-    }
+	for(i = 1; i < (unsigned) argc; i++)
+	{
+		/* on the network a name need not begin by a / */
+		if (*path == 0 && (argv[i][0] == '/' || (device != 0 &&
+								net_device(device))))
+		{
+			*path = argv[i];
+		}
+		else if (device == 0 && *path == 0)
+		{
+			device = argv[i];
+		}
+		else
+		{
+			print("%s\n", usage);
+			return 0;
+		}
+	}
 
-    if(device == 0)
-    {
-        device = get_variable("bootdef_dev");
+	if (device == 0)
+	{
+		device = get_variable("bootdef_dev");
 
-        if(device[0] == '\0')
-        {
-            print("no device: give one (show device), or set bootdef_dev\n");
-            return 0;
-        }
-    }
+		if (device[0] == '\0')
+		{
+			print("no device: give one (show device), or set bootdef_dev\n");
+			return 0;
+		}
+	}
 
-    return fs_open(device);
+	return fs_open(device);
 }
 
-const struct filesystem *fs_open(const char *device)
+const struct filesystem *
+fs_open(const char *device)
 {
-    static struct disk  d;
-    unsigned            i;
+	static struct disk d;
+	unsigned i;
 
-    if(disk_open(device, &d) != 0)
-    {
-        return 0;
-    }
+	if (net_device(device))
+	{
+		return net_open(device) == 0 ? &tftp_fs : 0;
+	}
 
-    for(i = 0; i < sizeof filesystems / sizeof filesystems[0]; i++)
-    {
-        int r = filesystems[i]->mount(&d);
+	if (disk_open(device, &d) != 0)
+	{
+		return 0;
+	}
 
-        if(r == 0)
-        {
-            return filesystems[i];
-        }
+	for(i = 0; i < sizeof filesystems / sizeof filesystems[0]; i++)
+	{
+		int r = filesystems[i]->mount(&d);
 
-        if(r < 0)
-        {
-            return 0;
-        }
-    }
+		if (r == 0)
+		{
+			return filesystems[i];
+		}
 
-    print("no file system known there (ODS/09, FAT16, FAT32)\n");
-    return 0;
+		if (r < 0)
+		{
+			return 0;
+		}
+	}
+
+	print("no file system known there (ODS/09, FAT16, FAT32, ISO9660)\n");
+	return 0;
 }
 
-int fs_find(const struct filesystem *fs, const char *path, struct node *n)
+int
+fs_find(const struct filesystem *fs, const char *path, struct node *n)
 {
-    return lookup(fs, path, n);
+	return lookup(fs, path, n);
 }
 
 /* ------------------------------------------------------------------ ls */
 struct entry
 {
-    uint64_t    id;
-    char        name[NAME_MAX + 1];
+	uint64_t id;
+	char name[NAME_MAX + 1];
 };
 
 struct list
 {
-    struct entry    *e;
-    uint16_t        *order;
-    unsigned        n;
+	struct entry *e;
+	uint16_t *order;
+	unsigned n;
 };
 
-static int collect(const char *name, uint64_t id, void *context)
+static int
+collect(const char *name, uint64_t id, void *context)
 {
-    struct list *l = context;
+	struct list *l = context;
 
-    if(strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
-    {
-        return 0;
-    }
+	if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+	{
+		return 0;
+	}
 
-    l->e[l->n].id = id;
-    strcpy(l->e[l->n].name, name);
-    l->order[l->n] = (uint16_t) l->n;
-    return ++l->n == ENTRIES;
+	l->e[l->n].id = id;
+	strcpy(l->e[l->n].name, name);
+	l->order[l->n] = (uint16_t) l->n;
+	return ++l->n == ENTRIES;
 }
 
-static void show_entry(const struct filesystem *fs, const char *name, const struct node *n)
+/* a name of a disk on the screen : no control character */
+static void
+print_name(const char *name)
 {
-    static char target[PATH_MAX];
-    char        type = (n->type == FS_DIR) ? 'd' : (n->type == FS_LINK) ? 'l' : '-';
+	for(; *name != '\0'; name++)
+	{
+		uint8_t c = (uint8_t) *name;
 
-    if((n->size >> 32) != 0)
-    {
-        print("%c %9u MB  %s", type, (uint32_t) (n->size >> 20), name);
-    }
-    else
-    {
-        print("%c %12u  %s", type, (uint32_t) n->size, name);
-    }
-
-    if(n->type == FS_LINK && link_target(fs, n, target) == 0)
-    {
-        print(" -> %s", target);
-    }
-
-    print("\n");
+		put_char((c < ' ' || c == 127) ? '?' : (char) c);
+	}
 }
 
-void list_files(int argc, char **argv)
+static void
+show_entry(const struct filesystem *fs, const char *name, const struct node *n)
 {
-    const struct filesystem *fs;
-    const char              *path;
-    struct node             n;
-    struct list             l;
-    unsigned                i, j, gap;
+	static char target[PATH_MAX];
+	char type = (n->type == FS_DIR) ? 'd' : (n->type == FS_LINK) ? 'l' : '-';
 
-    fs = open_volume(argc, argv, &path, "ls [device] [path]");
+	if ((n->size >> 32) != 0)
+	{
+		print("%c %9u MB  ", type, (uint32_t) (n->size >> 20));
+	}
+	else
+	{
+		print("%c %12u  ", type, (uint32_t) n->size);
+	}
 
-    if(fs == 0)
-    {
-        return;
-    }
+	print_name(name);
 
-    if(path == 0)
-    {
-        path = "/";
-    }
+	if (n->type == FS_LINK && link_target(fs, n, target) == 0)
+	{
+		print(" -> ");
+		print_name(target);
+	}
 
-    if(lookup(fs, path, &n) != 0)
-    {
-        print("%s: not found\n", path);
-        return;
-    }
+	print("\n");
+}
 
-    if(n.type != FS_DIR)
-    {
-        show_entry(fs, path, &n);
-        return;
-    }
+void
+list_files(int argc, char **argv)
+{
+	const struct filesystem *fs;
+	const char *path;
+	struct node n;
+	struct list l;
+	unsigned i;
+	unsigned j;
+	unsigned gap;
 
-    l.e = (struct entry *) FS_NAMES;
-    l.order = (uint16_t *) (FS_NAMES + ENTRIES * sizeof (struct entry));
-    l.n = 0;
+	fs = open_volume(argc, argv, &path, "ls [device] [path]");
 
-    if(fs->directory(n.id, collect, &l) != 0)
-    {
-        print("%s: cannot be read\n", path);
-        return;
-    }
+	if (fs == 0)
+	{
+		return;
+	}
 
-    for(gap = l.n / 2; gap > 0; gap /= 2)       /* in the order of the names */
-    {
-        for(i = gap; i < l.n; i++)
-        {
-            uint16_t k = l.order[i];
+	if (fs == &tftp_fs)
+	{
+		print("ls: a server cannot be listed\n");
+		return;
+	}
 
-            for(j = i; j >= gap && strcmp(l.e[l.order[j - gap]].name, l.e[k].name) > 0; j -= gap)
-            {
-                l.order[j] = l.order[j - gap];
-            }
+	if (path == 0)
+	{
+		path = "/";
+	}
 
-            l.order[j] = k;
-        }
-    }
+	if (lookup(fs, path, &n) != 0)
+	{
+		print("%s: not found\n", path);
+		return;
+	}
 
-    for(i = 0; i < l.n && !interrupted(); i++)
-    {
-        const struct entry *e = &l.e[l.order[i]];
+	if (n.type != FS_DIR)
+	{
+		show_entry(fs, path, &n);
+		return;
+	}
 
-        if(fs->stat(e->id, &n) != 0)
-        {
-            print("?               %s\n", e->name);
-            continue;
-        }
+	l.e = (struct entry *) FS_NAMES;
+	l.order = (uint16_t *) (FS_NAMES + ENTRIES * sizeof(struct entry));
+	l.n = 0;
 
-        show_entry(fs, e->name, &n);
-    }
+	if (fs->directory(n.id, collect, &l) != 0)
+	{
+		print("%s: cannot be read\n", path);
+		return;
+	}
 
-    if(l.n == ENTRIES)
-    {
-        print("(only the first %u entries)\n", ENTRIES);
-    }
+	for(gap = l.n / 2; gap > 0; gap /= 2)	/* in the order of the names */
+	{
+		for(i = gap; i < l.n; i++)
+		{
+			uint16_t k = l.order[i];
+
+			for(j = i;
+					j >= gap &&
+					strcmp(l.e[l.order[j - gap]].name, l.e[k].name) > 0;
+					j -= gap)
+			{
+				l.order[j] = l.order[j - gap];
+			}
+
+			l.order[j] = k;
+		}
+	}
+
+	for(i = 0; i < l.n && !interrupted(); i++)
+	{
+		const struct entry *e = &l.e[l.order[i]];
+
+		if (fs->stat(e->id, &n) != 0)
+		{
+			print("?               ");
+			print_name(e->name);
+			print("\n");
+			continue;
+		}
+
+		show_entry(fs, e->name, &n);
+	}
+
+	if (l.n == ENTRIES)
+	{
+		print("(only the first %u entries)\n", ENTRIES);
+	}
 }
 
 /* ------------------------------------------------------------------ cat */
-static int to_console(const uint8_t *data, unsigned n, void *context)
+static int
+to_console(const uint8_t *data, unsigned n, void *context)
 {
-    char    *last = context;
+	char *last = context;
 
-    while(n-- > 0)
-    {
-        char c = (char) *data++;
+	while(n-- > 0)
+	{
+		char c = (char) *data++;
 
-        if(c == '\r')
-        {
-            continue;
-        }
+		if (c == '\r')
+		{
+			continue;
+		}
 
-        if((uint8_t) c < ' ' && c != '\n' && c != '\t')
-        {
-            c = '.';
-        }
+		if ((uint8_t) c < ' ' && c != '\n' && c != '\t')
+		{
+			c = '.';
+		}
 
-        put_char(c);
-        *last = c;
-    }
+		put_char(c);
+		*last = c;
+	}
 
-    return interrupted();
+	return interrupted();
 }
 
-void type_file(int argc, char **argv)
+void
+type_file(int argc, char **argv)
 {
-    const struct filesystem *fs;
-    const char              *path;
-    struct node             n;
-    char                    last = '\n';
+	const struct filesystem *fs;
+	const char *path;
+	struct node n;
+	char last = '\n';
 
-    fs = open_volume(argc, argv, &path, "cat [device] path");
+	fs = open_volume(argc, argv, &path, "cat [device] path");
 
-    if(fs == 0)
-    {
-        return;
-    }
+	if (fs == 0)
+	{
+		return;
+	}
 
-    if(path == 0)
-    {
-        print("cat [device] path\n");
-    }
-    else if(lookup(fs, path, &n) != 0)
-    {
-        print("%s: not found\n", path);
-    }
-    else if(n.type != FS_FILE)
-    {
-        print("%s: not a file\n", path);
-    }
-    else
-    {
-        if(fs->read(&n, to_console, &last) < 0)
-        {
-            print("\n%s: cannot be read", path);
-            last = 0;
-        }
+	if (path == 0)
+	{
+		print("cat [device] path\n");
+	}
+	else if (lookup(fs, path, &n) != 0)
+	{
+		print("%s: not found\n", path);
+	}
+	else if (n.type != FS_FILE)
+	{
+		print("%s: not a file\n", path);
+	}
+	else
+	{
+		if (fs->read(&n, to_console, &last) < 0)
+		{
+			print("\n%s: cannot be read", path);
+			last = 0;
+		}
 
-        if(last != '\n')
-        {
-            print("\n");
-        }
-    }
+		if (last != '\n')
+		{
+			print("\n");
+		}
+	}
 }
 
-/* ------------------------------------------------------------------ a whole file in memory */
+/* ------------------------------------------------------------------ a whole
+   file in memory */
 struct load
 {
-    uint8_t     *to;
-    uint32_t    n, max;
+	uint8_t *to;
+	uint32_t n;
+	uint32_t max;
 };
 
-static int to_memory(const uint8_t *data, unsigned n, void *context)
+static int
+to_memory(const uint8_t *data, unsigned n, void *context)
 {
-    struct load *l = context;
+	struct load *l = context;
 
-    if(n > l->max - l->n)
-    {
-        return 1;
-    }
+	if (n > l->max - l->n)
+	{
+		return 1;
+	}
 
-    memcpy(l->to + l->n, data, n);
-    l->n += n;
-    return 0;
+	memcpy(l->to + l->n, data, n);
+	l->n += n;
+	return 0;
 }
 
-/* [device] path, of at most max bytes, to address ; 0 : done, else a message is printed. */
-int load_file(int argc, char **argv, uint32_t address, uint32_t max, uint32_t *length, const char *usage)
+/* [device] path, of at most max bytes, to address ; 0 : done, else a message is
+   printed. */
+int
+load_file(int argc, char **argv, uint32_t address, uint32_t max,
+		uint32_t *length, const char *usage)
 {
-    const struct filesystem *fs;
-    const char              *path;
-    struct load             l = { (uint8_t *) address, 0, max };
-    struct node             n;
-    int                     r;
+	const struct filesystem *fs;
+	const char *path;
+	struct load l = { (uint8_t *) address, 0, max };
+	struct node n;
+	int r;
 
-    fs = open_volume(argc, argv, &path, usage);
+	fs = open_volume(argc, argv, &path, usage);
 
-    if(fs == 0)
-    {
-        return -1;
-    }
+	if (fs == 0)
+	{
+		return -1;
+	}
 
-    if(path == 0)
-    {
-        print("%s\n", usage);
-    }
-    else if(lookup(fs, path, &n) != 0)
-    {
-        print("%s: not found\n", path);
-    }
-    else if(n.type != FS_FILE || n.size > max)
-    {
-        print("%s: not a file, or too big\n", path);
-    }
-    else if((r = fs->read(&n, to_memory, &l)) != 0 || l.n != n.size)
-    {
-        print("%s: cannot be read\n", path);
-    }
-    else
-    {
-        *length = l.n;
-        return 0;
-    }
+	if (path == 0)
+	{
+		print("%s\n", usage);
+	}
+	else if (lookup(fs, path, &n) != 0)
+	{
+		print("%s: not found\n", path);
+	}
+	else if (n.type != FS_FILE || n.size > max)
+	{
+		print("%s: not a file, or too big\n", path);
+	}
+	else if ((r = fs->read(&n, to_memory, &l)) != 0 || l.n != n.size)
+	{
+		print("%s: cannot be read\n", path);
+	}
+	else
+	{
+		*length = l.n;
+		return 0;
+	}
 
-    return -1;
+	return -1;
 }

@@ -48,6 +48,10 @@ test: all
 	python3 tests/run_srm.py
 	python3 tests/run_fs.py
 	python3 tests/run_boot.py
+	python3 tests/run_net.py
+	python3 tests/run_cd.py
+	python3 tests/run_ahci.py
+	python3 tests/run_usb.py
 
 clean:
 	rm -rf build srm/build

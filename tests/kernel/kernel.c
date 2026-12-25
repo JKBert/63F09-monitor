@@ -1,176 +1,187 @@
-/* kernel.c : the test kernel of boot : prints what it received on the ACIA0, polled.
+/* kernel.c : the test kernel of boot : prints what it received on the ACIA0,
+   polled.
    Copyright (C) 2026 Dr. BERTRAND Joel, Claude */
 #include "boot.h"
 
 #define ACIA(n)         (*(volatile uint8_t *) (0xFFFEE000UL + (n)))
 
-uint8_t             entry_cc;
-uint32_t            entry_magic;
+uint8_t entry_cc;
+uint32_t entry_magic;
 const struct boot_info *entry_info;
 
-static char         zeroed[5000];               /* .bss */
-static char         initialised[] = "data";
+static char zeroed[5000];		/* .bss */
+static char initialised[] = "data";
 
-static void put(char c)
+static void
+put(char c)
 {
-    while((ACIA(0) & 0x02) == 0)
-    {
-    }
+	while((ACIA(0) & 0x02) == 0)
+	{
+	}
 
-    ACIA(1) = (uint8_t) c;
+	ACIA(1) = (uint8_t) c;
 }
 
-static void text(const char *s)
+static void
+text(const char *s)
 {
-    while(*s != '\0')
-    {
-        put(*s++);
-    }
+	while(*s != '\0')
+	{
+		put(*s++);
+	}
 }
 
-static void hex(uint32_t v)
+static void
+hex(uint32_t v)
 {
-    int i;
+	int i;
 
-    for(i = 28; i >= 0; i -= 4)
-    {
-        put("0123456789abcdef"[(v >> i) & 15]);
-    }
+	for(i = 28; i >= 0; i -= 4)
+	{
+		put("0123456789abcdef"[(v >> i) & 15]);
+	}
 }
 
-static void line(const char *name, uint32_t v)
+static void
+line(const char *name, uint32_t v)
 {
-    text(name);
-    put('=');
-    hex(v);
-    text("\r\n");
+	text(name);
+	put('=');
+	hex(v);
+	text("\r\n");
 }
 
-static void string(const char *name, uint32_t s)
+static void
+string(const char *name, uint32_t s)
 {
-    text(name);
-    text("=[");
-    text((const char *) s);
-    text("]\r\n");
+	text(name);
+	text("=[");
+	text((const char *) s);
+	text("]\r\n");
 }
 
-uint32_t                    call_halt(uint32_t address);
-void                        secondary(void);
-extern volatile uint32_t    second_x;
-extern volatile uint8_t     second_ran;
+uint32_t call_halt(uint32_t address);
+void secondary(void);
+extern volatile uint32_t second_x;
+extern volatile uint8_t second_ran;
 
-static int has(const char *s, const char *word)
+static int
+has(const char *s, const char *word)
 {
-    for(; *s != '\0'; s++)
-    {
-        unsigned i;
+	for(; *s != '\0'; s++)
+	{
+		unsigned i;
 
-        for(i = 0; word[i] != '\0' && s[i] == word[i]; i++)
-        {
-        }
+		for(i = 0; word[i] != '\0' && s[i] == word[i]; i++)
+		{
+		}
 
-        if(word[i] == '\0')
-        {
-            return 1;
-        }
-    }
+		if (word[i] == '\0')
+		{
+			return 1;
+		}
+	}
 
-    return 0;
+	return 0;
 }
 
 /* the second core, by what the HWRPB says */
-static void start_core(const struct boot_info *b)
+static void
+start_core(const struct boot_info *b)
 {
-    uint32_t n;
+	uint32_t n;
 
-    second_ran = 0;
-    *(volatile uint32_t *) b->smp_start = (uint32_t) secondary;
-    *(volatile uint8_t *) 0xFFFEA000UL = 0x03;
+	second_ran = 0;
+	*(volatile uint32_t *) b->smp_start = (uint32_t) secondary;
+	*(volatile uint8_t *) 0xFFFEA000UL = 0x03;
 
-    for(n = 0; n < 200000UL && second_ran == 0; n++)
-    {
-    }
+	for(n = 0; n < 200000UL && second_ran == 0; n++)
+	{
+	}
 
-    *(volatile uint8_t *) 0xFFFEA000UL = 0x01;
-    line("core1", second_ran);
-    line("core1x", second_x == (uint32_t) secondary);
+	*(volatile uint8_t *) 0xFFFEA000UL = 0x01;
+	line("core1", second_ran);
+	line("core1x", second_x == (uint32_t) secondary);
 }
 
-void kmain(void)
+void
+kmain(void)
 {
-    const struct boot_info      *b = entry_info;
-    const struct boot_module    *m;
-    uint32_t                    i, k, sum = 0;
+	const struct boot_info *b = entry_info;
+	const struct boot_module *m;
+	uint32_t i;
+	uint32_t k;
+	uint32_t sum = 0;
 
-    for(i = 0; i < sizeof zeroed; i++)
-    {
-        sum |= (uint8_t) zeroed[i];
-    }
+	for(i = 0; i < sizeof zeroed; i++)
+	{
+		sum |= (uint8_t) zeroed[i];
+	}
 
-    text("\r\nKERNEL\r\n");
-    line("magic", entry_magic);
-    line("cc", entry_cc);
-    line("bss", sum);
-    string("data", (uint32_t) initialised);
-    line("binfo", b->magic);
-    line("version", b->version);
-    line("memory", b->memory_mb);
-    line("cpus", b->cpus);
-    line("mhz", b->mhz);
-    line("console", b->console);
-    string("cmdline", b->cmdline);
-    string("osflags", b->osflags);
-    string("device", b->device);
-    string("file", b->file);
-    string("serial", b->serial);
-    line("start", b->kernel_start);
-    line("end", b->kernel_end);
-    line("modules", b->module_count);
-    line("free", b->free_from);
-    line("info", (uint32_t) b);
+	text("\r\nKERNEL\r\n");
+	line("magic", entry_magic);
+	line("cc", entry_cc);
+	line("bss", sum);
+	string("data", (uint32_t) initialised);
+	line("binfo", b->magic);
+	line("version", b->version);
+	line("memory", b->memory_mb);
+	line("cpus", b->cpus);
+	line("mhz", b->mhz);
+	line("console", b->console);
+	string("cmdline", b->cmdline);
+	string("osflags", b->osflags);
+	string("device", b->device);
+	string("file", b->file);
+	string("serial", b->serial);
+	line("start", b->kernel_start);
+	line("end", b->kernel_end);
+	line("modules", b->module_count);
+	line("free", b->free_from);
+	line("info", (uint32_t) b);
 
-    m = (const struct boot_module *) b->modules;
+	m = (const struct boot_module *) b->modules;
 
-    for(i = 0; i < b->module_count; i++)
-    {
-        sum = 0;
+	for(i = 0; i < b->module_count; i++)
+	{
+		sum = 0;
 
-        for(k = m[i].start; k < m[i].end; k++)
-        {
-            sum = sum * 31 + *(const uint8_t *) k;
-        }
+		for(k = m[i].start; k < m[i].end; k++)
+		{
+			sum = sum * 31 + *(const uint8_t *) k;
+		}
 
-        line("module", m[i].start);
-        line("size", m[i].end - m[i].start);
-        line("sum", sum);
-        string("args", m[i].cmdline);
-    }
+		line("module", m[i].start);
+		line("size", m[i].end - m[i].start);
+		line("sum", sum);
+		string("args", m[i].cmdline);
+	}
 
-    line("halt", b->halt);
-    line("smp", b->smp_start);
-    line("flags", b->flags);
-    line("res0", b->reserved[0].start);
-    line("res0size", b->reserved[0].size);
-    line("res1", b->reserved[1].start);
-    line("res1size", b->reserved[1].size);
-    line("slot9", b->slot_id[9]);
-    line("slot15", b->slot_id[15]);
-    line("frame", b->screen_frame);
-    line("stride", b->screen_stride);
-    line("nor", b->nor_console);
-    line("mramvar", b->mram_variables);
+	line("halt", b->halt);
+	line("smp", b->smp_start);
+	line("flags", b->flags);
+	line("res0", b->reserved[0].start);
+	line("res0size", b->reserved[0].size);
+	line("res1", b->reserved[1].start);
+	line("res1size", b->reserved[1].size);
+	line("slot9", b->slot_id[9]);
+	line("slot15", b->slot_id[15]);
+	line("frame", b->screen_frame);
+	line("stride", b->screen_stride);
+	line("nor", b->nor_console);
+	line("mramvar", b->mram_variables);
 
-    if(has((const char *) b->osflags, "smp"))
-    {
-        start_core(b);
-    }
+	if (has((const char *) b->osflags, "smp"))
+	{
+		start_core(b);
+	}
 
-    if(has((const char *) b->osflags, "halt"))
-    {
-        line("lost", call_halt(b->halt));
-        line("lost2", call_halt(b->halt));      /* a second time */
-        text("RESUMED\r\n");
-    }
+	if (has((const char *) b->osflags, "halt"))
+	{
+		line("lost", call_halt(b->halt));
+		line("lost2", call_halt(b->halt));	/* a second time */
+		text("RESUMED\r\n");
+	}
 
-    text("END\r\n");
+	text("END\r\n");
 }
