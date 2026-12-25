@@ -682,10 +682,12 @@ boot_command(int argc, char **argv)
 		}
 	}
 
-	net_close();				/* no DMA behind the back of the system */
+	information((struct boot_info *) at, kernel_end, device, file, flags);
+	/* last : no DMA behind the back of the system (information() looks for
+	   the keyboard, which starts the USB) */
+	net_close();
 	usb_close();
 	iommu_close_all();
-	information((struct boot_info *) at, kernel_end, device, file, flags);
 	print("starting\n");
 	enter_kernel(entry, (const void *) at, BOOT_MAGIC);
 }

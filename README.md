@@ -18,8 +18,9 @@ it needs `set amc norchips=2`.
 | `dku0` to `dku8` | mass storages on the USB (number : the port of the hub ; 0 : on the root port) |
 | `ewa0`, `ewb0` | Ethernet of the SoC (100 Mbit/s), of the companion (1 Gbit/s) |
 
-A partition is `dka0.0`. A boot keyboard on the USB works as the PS/2 one (no automatic repeat) ; it is not available in
-a halted console, the USB controller being then the one of the stopped system.
+A partition is `dka0.0`. A boot keyboard on the USB works as the PS/2 one (no automatic repeat). In a halted console, the
+USB controller of the stopped system is borrowed for the keyboard without any reset, and given back at `continue` as it
+was ; the other USB devices are not read then.
 
 Network : DHCP, or `set net_mode static` with `net_addr`, `net_mask`, `net_gateway`, `net_server`. The file is the one of the
 command (`-file`), else `net_file`, else the one the server names. `ls` does not exist there, `cat` and `boot` do. IPv4 only.
@@ -27,6 +28,9 @@ command (`-file`), else `net_file`, else the one the server names. `ls` does not
 The console trusts nothing which it reads : disks, packets, descriptors of devices. No DMA master is left running when it
 gives the machine to a system or to the monitor. No signature is checked : who serves the network or the disk chooses what
 is booted.
+
+`set keyboard` chooses the layout of both keyboards : `us`, `uk`, `fr`, `be`, `de`, `ch` (Swiss German), `es`, `it`.
+The console is in ASCII : the accented letters give nothing and the dead keys give their character at once.
 
 ## SRM console : boot
 

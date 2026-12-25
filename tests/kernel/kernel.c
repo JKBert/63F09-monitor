@@ -4,6 +4,10 @@
 #include "boot.h"
 
 #define ACIA(n)         (*(volatile uint8_t *) (0xFFFEE000UL + (n)))
+/* the USB controller of the companion, and the window 2 of its IOMMU (client 8) */
+#define USB(r)          (*(volatile uint32_t *) (0xE0040000UL + (r)))
+#define IOM_USB_2       (*(volatile uint32_t *) (0xE0050000UL + 8 * 62))
+#define IOM_USB_2_HIGH  (*(volatile uint32_t *) (0xE0050004UL + 8 * 62))
 
 uint8_t entry_cc;
 uint32_t entry_magic;
@@ -176,11 +180,35 @@ kmain(void)
 		start_core(b);
 	}
 
+	/* a USB of its own, which the halted console borrows and gives back */
+	if (has((const char *) b->osflags, "usb"))
+	{
+		line("usbrun", USB(0x10) & 1);	/* the console has stopped it */
+		USB(0x20) = 5;				/* CTRLDSSEGMENT */
+		USB(0x24) = 0x01234000UL;	/* PERIODICBASE */
+		USB(0x28) = 0x01235660UL;	/* ASYNCADDR */
+		USB(0x18) = 0x15;			/* USBINTR */
+		IOM_USB_2 = 0x45230100UL;	/* a window, little endian registers */
+		IOM_USB_2_HIGH = 0x452301E0UL;
+	}
+
 	if (has((const char *) b->osflags, "halt"))
 	{
 		line("lost", call_halt(b->halt));
 		line("lost2", call_halt(b->halt));	/* a second time */
 		text("RESUMED\r\n");
+	}
+
+	if (has((const char *) b->osflags, "usb"))
+	{
+		line("usbcmd", USB(0x10));
+		line("usbintr", USB(0x18));
+		line("usbseg", USB(0x20));
+		line("usbper", USB(0x24));
+		line("usbasync", USB(0x28));
+		line("usbctrl", USB(0x60));
+		line("iom", IOM_USB_2);
+		line("iomhigh", IOM_USB_2_HIGH);
 	}
 
 	text("END\r\n");

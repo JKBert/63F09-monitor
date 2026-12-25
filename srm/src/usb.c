@@ -3,8 +3,12 @@
 
    The lists and the buffers of the controller are in the work area, their
    words big endian (X_CTRL.DESC_BE).  The controller writes the memory by
-   itself : usb_close() stops it before anything else uses the memory.  While a
-   system is halted, the controller is its own and is not touched.
+   itself : usb_close() stops it before anything else uses the memory.
+
+   While a system is halted, the controller is its own.  For the keyboard only,
+   the console borrows it without any reset (borrow()) : the schedules of the
+   system are stopped, control transfers alone are used (they change no data
+   toggle), and release() puts everything back before the system continues.
 
    A device is not trusted : every length which it gives is bounded, every wait
    ends.
@@ -15,6 +19,7 @@
 #define ID				0x0C
 #define USBCMD			0x10
 #define USBSTS			0x14
+#define USBINTR			0x18
 #define FRINDEX			0x1C
 #define CTRLDSSEGMENT	0x20
 #define PERIODICBASE	0x24
@@ -26,6 +31,8 @@
 #define RUN				0x00080001UL	/* RS, threshold 8 micro-frames */
 #define PSE				0x10UL
 #define ASE				0x20UL
+#define HCRESET			0x02UL
+#define IAAD			0x40UL
 
 /* in the work area */
 #define FRAMES			(work_area() + WORK_USB)	/* 4 KiB */
@@ -79,6 +86,26 @@ static int has_keyboard;
 static int absent;
 static uint8_t addresses;
 static uint32_t tag;
+
+/* the controller of a halted system, and what it had */
+static int borrowed;
+static struct
+{
+	uint32_t cmd;
+	uint32_t status;
+	uint32_t intr;
+	uint32_t segment;
+	uint32_t periodic;
+	uint32_t async;
+	uint32_t ctrl;
+	struct iom_window window;
+} saved;
+static uint8_t keyboard_interface;
+static uint8_t keyboard_protocol;	/* before SET_PROTOCOL */
+static uint32_t polled;				/* FRINDEX at the last GET_REPORT */
+static unsigned failures;
+
+static void release(void);
 
 static volatile uint32_t *
 word(uint32_t address)
@@ -136,6 +163,12 @@ usb_close(void)
 
 	if (!started)
 	{
+		return;
+	}
+
+	if (borrowed)
+	{
+		release();
 		return;
 	}
 
@@ -218,10 +251,12 @@ run(uint32_t first, unsigned count, unsigned ms)
 	uint32_t passed = 0;
 	uint32_t spins;
 	int status = -1;
+	/* the periodic list of a halted system stays stopped */
+	uint32_t periodic = (has_keyboard && !borrowed) ? PSE : 0;
 
 	*word(ASYNC_QH + 16) = first;
 	USB(ASYNCADDR) = ASYNC_QH;
-	USB(USBCMD) = RUN | ASE | (has_keyboard ? PSE : 0);
+	USB(USBCMD) = RUN | ASE | periodic;
 
 	for(spins = 0; spins < 0x00400000UL && passed < 8UL * ms; spins++)
 	{
@@ -250,7 +285,7 @@ run(uint32_t first, unsigned count, unsigned ms)
 		start = t;
 	}
 
-	USB(USBCMD) = RUN | (has_keyboard ? PSE : 0);
+	USB(USBCMD) = RUN | periodic;
 
 	if (await(0xE0040000UL + USBSTS, 0x8000, 0, 100) != 0)
 	{
@@ -547,18 +582,70 @@ keyboard_start(void)
 	USB(USBCMD) = RUN | PSE;
 }
 
-/* The report which has arrived, if any : the keys which were not held */
-void
-usb_keyboard_poll(void)
+/* A report of the boot protocol : the keys which were not held */
+static void
+report(const volatile uint8_t *r)
 {
-	const volatile uint8_t *r = (const volatile uint8_t *) REPORT;
-	uint32_t token;
 	uint8_t keys[6];
 	unsigned i;
 	unsigned j;
 
+	for(i = 0; i < 6; i++)
+	{
+		keys[i] = r[2 + i];
+	}
+
+	for(i = 0; i < 6; i++)
+	{
+		for(j = 0; j < 6 && held[j] != keys[i]; j++)
+		{
+		}
+
+		if (j == 6 && keys[i] > 3)	/* 0 to 3 : errors */
+		{
+			kbd_usage(keys[i], r[0]);
+		}
+	}
+
+	memcpy(held, keys, sizeof(held));
+}
+
+/* Borrowed controller : the report is asked for (GET_REPORT) every 10 ms */
+static void
+ask_report(void)
+{
+	if (((now() - polled) & 0x3FFF) < 80)
+	{
+		return;
+	}
+
+	polled = now();
+
+	if (control(&keyboard, 0xA1, 1, 0x0100, keyboard_interface, 8) == 8)
+	{
+		failures = 0;
+		report((const volatile uint8_t *) DATA);
+	}
+	else if (++failures >= 8)
+	{
+		has_keyboard = 0;		/* it is gone */
+	}
+}
+
+/* The report which has arrived, if any */
+void
+usb_keyboard_poll(void)
+{
+	uint32_t token;
+
 	if (!has_keyboard)
 	{
+		return;
+	}
+
+	if (borrowed)
+	{
+		ask_report();
 		return;
 	}
 
@@ -577,24 +664,7 @@ usb_keyboard_poll(void)
 
 	if (8 - ((token >> 16) & 0x7FFF) == 8)
 	{
-		for(i = 0; i < 6; i++)
-		{
-			keys[i] = r[2 + i];
-		}
-
-		for(i = 0; i < 6; i++)
-		{
-			for(j = 0; j < 6 && held[j] != keys[i]; j++)
-			{
-			}
-
-			if (j == 6 && keys[i] > 3)	/* 0 to 3 : errors */
-			{
-				kbd_usage(keys[i], r[0]);
-			}
-		}
-
-		memcpy(held, keys, sizeof(held));
+		report((const volatile uint8_t *) REPORT);
 	}
 
 	keyboard_arm();
@@ -815,6 +885,237 @@ hub(const struct device *h)
 	}
 }
 
+/* ------------------------------------------- the controller of a halted system */
+
+/* The interface of the boot keyboard in the n bytes of a configuration at
+   DATA, -1 : none */
+static int
+boot_interface(unsigned n)
+{
+	const volatile uint8_t *p = (const volatile uint8_t *) DATA;
+	unsigned at;
+
+	for(at = 0; at + 9 <= n && p[at] >= 2; at += p[at])
+	{
+		if (p[at + 1] == 4 && p[at] >= 9 && p[at + 5] == 3 && p[at + 6] == 1
+				&& p[at + 7] == 1)
+		{
+			return p[at + 2];
+		}
+	}
+
+	return -1;
+}
+
+/* d answers, its class is not a hub : 1, it is the keyboard, now in the boot
+   protocol */
+static int
+take_keyboard(const struct device *d)
+{
+	const volatile uint8_t *p = (const volatile uint8_t *) DATA;
+	unsigned total;
+	int interface;
+
+	if (control(d, 0x80, 6, 0x0200, 0, 9) != 9 || p[1] != 2)
+	{
+		return 0;
+	}
+
+	total = p[2] | ((unsigned) p[3] << 8);
+	total = total > 256 ? 256 : total;
+
+	if (total < 9 || control(d, 0x80, 6, 0x0200, 0, total) != (int) total
+			|| (interface = boot_interface(total)) < 0)
+	{
+		return 0;
+	}
+
+	/* 1 : report, the one after a reset, when the device does not say */
+	keyboard_protocol = 1;
+
+	if (control(d, 0xA1, 3, 0, (uint16_t) interface, 1) == 1 && p[0] == 0)
+	{
+		keyboard_protocol = 0;
+	}
+
+	if (control(d, 0x21, 11, 0, (uint16_t) interface, 0) != 0)
+	{
+		return 0;
+	}
+
+	keyboard = *d;
+	keyboard_interface = (uint8_t) interface;
+	return 1;
+}
+
+/* The device at the address of d, if any : its class and the size of its
+   endpoint 0 in d, -1 : nothing answers */
+static int
+probe(struct device *d)
+{
+	const volatile uint8_t *p = (const volatile uint8_t *) DATA;
+
+	d->mps0 = d->speed == HIGH ? 64 : 8;
+
+	if (control(d, 0x80, 6, 0x0100, 0, 8) != 8 || p[1] != 1
+			|| (p[7] != 8 && p[7] != 16 && p[7] != 32 && p[7] != 64))
+	{
+		return -1;
+	}
+
+	d->mps0 = p[7];
+	return p[4];
+}
+
+/* The addresses are those which the system gave : they are all tried, first
+   at high speed (which finds the hubs), then behind the slow ports of the
+   hubs.  1 : the keyboard is found. */
+static int
+find_keyboard(void)
+{
+	const volatile uint8_t *p = (const volatile uint8_t *) DATA;
+	struct device hubs[4];
+	struct device d;
+	unsigned count = 0;
+	unsigned address;
+	unsigned h;
+	unsigned port;
+	unsigned ports;
+
+	for(address = 1; address <= 127; address++)
+	{
+		int class;
+
+		d.address = (uint8_t) address;
+		d.speed = HIGH;
+		d.hub = d.port = 0;
+		class = probe(&d);
+
+		if (class == 9)
+		{
+			if (count < sizeof hubs / sizeof hubs[0])
+			{
+				hubs[count++] = d;
+			}
+		}
+		else if (class >= 0 && take_keyboard(&d))
+		{
+			return 1;
+		}
+	}
+
+	for(h = 0; h < count; h++)
+	{
+		if (control(&hubs[h], 0xA0, 6, 0x2900, 0, 9) < 7 || p[1] != 0x29)
+		{
+			continue;
+		}
+
+		ports = p[2] > 8 ? 8 : p[2];
+
+		for(port = 1; port <= ports; port++)
+		{
+			/* connected and enabled, not at high speed */
+			if (control(&hubs[h], 0xA3, 0, 0, (uint16_t) port, 4) != 4
+					|| (p[0] & 3) != 3 || (p[1] & 4) != 0)
+			{
+				continue;
+			}
+
+			d.speed = (p[1] & 2) != 0 ? LOW : FULL;
+			d.hub = hubs[h].address;
+			d.port = (uint8_t) port;
+
+			for(address = 1; address <= 127; address++)
+			{
+				int class;
+
+				d.address = (uint8_t) address;
+				class = probe(&d);
+
+				if (class >= 0 && class != 9 && take_keyboard(&d))
+				{
+					return 1;
+				}
+			}
+		}
+	}
+
+	return 0;
+}
+
+/* Give the controller back as it was */
+static void
+release(void)
+{
+	if (has_keyboard && keyboard_protocol != 0)
+	{
+		(void) control(&keyboard, 0x21, 11, keyboard_protocol,
+				keyboard_interface, 0);
+	}
+
+	has_keyboard = 0;
+	USB(USBCMD) = RUN;
+	(void) await(0xE0040000UL + USBSTS, 0xC000, 0, 100);
+	iommu_close(IOM_USB, IOM_STATIC, &saved.window);
+	/* the completions and errors of the console alone */
+	USB(USBSTS) = USB(USBSTS) & ~saved.status & 0x03;
+	USB(X_CTRL) = saved.ctrl;
+	USB(CTRLDSSEGMENT) = saved.segment;
+	USB(PERIODICBASE) = saved.periodic;
+	USB(ASYNCADDR) = saved.async;
+	USB(USBINTR) = saved.intr;
+	USB(USBCMD) = saved.cmd & ~(HCRESET | IAAD);
+	borrowed = 0;
+	started = 0;
+}
+
+/* The port is enabled : the keyboard of a halted system, without any reset.
+   0 : found. */
+static int
+borrow(void)
+{
+	saved.cmd = USB(USBCMD);
+	saved.intr = USB(USBINTR);
+	USB(USBINTR) = 0;
+	USB(USBCMD) = (saved.cmd & ~(ASE | PSE | IAAD | HCRESET)) | 1;
+
+	if (await(0xE0040000UL + USBSTS, 0xD000, 0, 100) != 0)
+	{
+		USB(USBCMD) = saved.cmd & ~(HCRESET | IAAD);
+		USB(USBINTR) = saved.intr;
+		return -1;
+	}
+
+	/* read once the schedules are stopped : the controller moves them */
+	saved.status = USB(USBSTS);
+	saved.segment = USB(CTRLDSSEGMENT);
+	saved.periodic = USB(PERIODICBASE);
+	saved.async = USB(ASYNCADDR);
+	saved.ctrl = USB(X_CTRL);
+
+	memset((void *) FRAMES, 0, 0x2000);
+	iommu_open(IOM_USB, IOM_STATIC, FRAMES, 0x2000,
+			IOM_READ | IOM_WRITE, &saved.window);
+	USB(CTRLDSSEGMENT) = 0;
+	USB(X_CTRL) = 0x001;
+	has_keyboard = 0;
+	borrowed = 1;
+	started = 1;
+	memset(held, 0, sizeof(held));
+	failures = 0;
+
+	if (!find_keyboard())
+	{
+		release();
+		return -1;
+	}
+
+	has_keyboard = 1;
+	polled = now();
+	return 0;
+}
+
 /* The controller, the root port and what is behind.  0 : running. */
 int
 usb_start(void)
@@ -827,12 +1128,27 @@ usb_start(void)
 		return 0;
 	}
 
-	if (console_halted() || absent || link_start() != 0 || USB(ID) != ID_63F60)
+	if (absent || link_start() != 0 || USB(ID) != ID_63F60)
 	{
 		return -1;
 	}
 
-	USB(USBCMD) = 2;			/* HCRESET */
+	/* a halted system : its controller is borrowed when the port is enabled ;
+	   it is reset only when the system does not run it */
+	if (console_halted())
+	{
+		if ((USB(PORTSC) & 4) != 0 && borrow() == 0)
+		{
+			return 0;
+		}
+
+		if ((USB(USBCMD) & 1) != 0)
+		{
+			return -1;
+		}
+	}
+
+	USB(USBCMD) = HCRESET;
 
 	for(i = 0; i < 100000 && (USB(USBCMD) & 2) != 0; i++)
 	{

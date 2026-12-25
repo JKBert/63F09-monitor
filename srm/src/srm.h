@@ -63,7 +63,7 @@ void gfx_putc(char c);
 int screen_present(void);		/* an EDID is read */
 
 /* kbd.c : PS/2 keyboard of the SoC */
-void kbd_open(int french);
+void kbd_open(const char *layout);
 int kbd_getc(void);				/* -1 : nothing */
 /* keeps what is typed while the console works */
 void kbd_poll(void);

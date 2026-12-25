@@ -48,6 +48,7 @@ console_halt(void)
 	LINK_CTRL = LINK_CTRL | 0x04;
 	acia0_open();
 	acia1_open();
+	usb_rescan();		/* what the system or the hand has changed */
 
 	if (console == ON_SCREEN)
 	{
@@ -55,7 +56,7 @@ console_halt(void)
 
 		if (gfx_open(w, h, font) == 0)
 		{
-			kbd_open(get_variable("keyboard")[0] == 'f');
+			kbd_open(get_variable("keyboard"));
 		}
 		else
 		{
@@ -67,6 +68,7 @@ console_halt(void)
 void
 console_continue(void)
 {
+	usb_close();		/* the USB of the system as it was */
 	LINK_CTRL = (uint8_t) ((LINK_CTRL & ~0x04) | link_saved);
 	halted = 0;
 }
@@ -129,14 +131,14 @@ console_select(void)
 	const char *v = get_variable("console");
 	int automatic = (strcmp(v, "auto") == 0), graphics =
 			(strcmp(v, "graphics") == 0);
-	int french = (get_variable("keyboard")[0] == 'f');
+	const char *keys = get_variable("keyboard");
 	uint16_t w;
 	uint16_t h;
 	unsigned font;
 
 	if (console == ON_SCREEN && (graphics || automatic))
 	{
-		kbd_open(french);		/* the layout may have changed */
+		kbd_open(keys);		/* the layout may have changed */
 		return;
 	}
 
@@ -149,7 +151,7 @@ console_select(void)
 
 		if (gfx_open(w, h, font) == 0)
 		{
-			kbd_open(french);
+			kbd_open(keys);
 			print("console on the screen (Enter here takes it back)\n");
 			console = ON_SCREEN;
 			return;

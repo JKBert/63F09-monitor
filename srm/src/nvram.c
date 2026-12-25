@@ -217,7 +217,7 @@ static const struct variable variables[] = {
 	{"boot_osflags", 0, ""},
 	{"bootdef_dev", 0, ""},
 	{"console", "auto|graphics|acia0|acia1", "auto"},
-	{"keyboard", "us|fr", "us"},
+	{"keyboard", "us|uk|fr|be|de|ch|es|it", "us"},
 	{"net_addr", ADDRESS, ""},
 	{"net_file", 0, ""},
 	{"net_gateway", ADDRESS, ""},

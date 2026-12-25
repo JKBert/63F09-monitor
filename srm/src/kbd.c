@@ -1,5 +1,5 @@
 /* kbd.c : the PS/2 keyboard of the SoC (63F20), polled ; scan codes of set 2,
-   US or French layout, ASCII only.
+   the layout of the variable keyboard, ASCII only.
    Copyright (C) 2026 Dr. BERTRAND Joel, Claude */
 #include "srm.h"
 
@@ -7,58 +7,134 @@
 #define KB_STATUS       REG8(0xFFFE2000)
 #define KB_DATA         REG8(0xFFFE2001)
 
-/* scan codes $0D to $5D, then $61 (the key left of Z on the ISO keyboards) */
-struct key
+/* The printing keys, by rows from the top and from the left : their scan codes,
+   then for each layout what they give alone, with Shift and with AltGr (a code
+   then its character).  A space : nothing in ASCII, as the accented letters ;
+   the dead keys give their character at once. */
+#define KEYS    48
+
+static const uint8_t position[KEYS] =
 {
-	uint8_t code;
-	char normal;
-	char shifted;
-	char altgr;
+	0x0E, 0x16, 0x1E, 0x26, 0x25, 0x2E, 0x36, 0x3D, 0x3E, 0x46, 0x45, 0x4E, 0x55,
+	0x15, 0x1D, 0x24, 0x2D, 0x2C, 0x35, 0x3C, 0x43, 0x44, 0x4D, 0x54, 0x5B,
+	0x1C, 0x1B, 0x23, 0x2B, 0x34, 0x33, 0x3B, 0x42, 0x4B, 0x4C, 0x52, 0x5D,
+	0x61, 0x1A, 0x22, 0x21, 0x2A, 0x32, 0x31, 0x3A, 0x41, 0x49, 0x4A,
+};
+
+struct layout
+{
+	const char *name;
+	char normal[KEYS + 1];
+	char shifted[KEYS + 1];
+	const char *altgr;
 };
 
 /* *INDENT-OFF* */
-static const struct key us[] =
+static const struct layout layouts[] =
 {
-	{ 0x0D, '\t', '\t', 0 }, { 0x0E, '`', '~', 0 }, { 0x15, 'q', 'Q', 0 },
-	{ 0x16, '1', '!', 0 }, { 0x1A, 'z', 'Z', 0 }, { 0x1B, 's', 'S', 0 },
-	{ 0x1C, 'a', 'A', 0 }, { 0x1D, 'w', 'W', 0 }, { 0x1E, '2', '@', 0 },
-	{ 0x21, 'c', 'C', 0 }, { 0x22, 'x', 'X', 0 }, { 0x23, 'd', 'D', 0 },
-	{ 0x24, 'e', 'E', 0 }, { 0x25, '4', '$', 0 }, { 0x26, '3', '#', 0 },
-	{ 0x29, ' ', ' ', 0 }, { 0x2A, 'v', 'V', 0 }, { 0x2B, 'f', 'F', 0 },
-	{ 0x2C, 't', 'T', 0 }, { 0x2D, 'r', 'R', 0 }, { 0x2E, '5', '%', 0 },
-	{ 0x31, 'n', 'N', 0 }, { 0x32, 'b', 'B', 0 }, { 0x33, 'h', 'H', 0 },
-	{ 0x34, 'g', 'G', 0 }, { 0x35, 'y', 'Y', 0 }, { 0x36, '6', '^', 0 },
-	{ 0x3A, 'm', 'M', 0 }, { 0x3B, 'j', 'J', 0 }, { 0x3C, 'u', 'U', 0 },
-	{ 0x3D, '7', '&', 0 }, { 0x3E, '8', '*', 0 }, { 0x41, ',', '<', 0 },
-	{ 0x42, 'k', 'K', 0 }, { 0x43, 'i', 'I', 0 }, { 0x44, 'o', 'O', 0 },
-	{ 0x45, '0', ')', 0 }, { 0x46, '9', '(', 0 }, { 0x49, '.', '>', 0 },
-	{ 0x4A, '/', '?', 0 }, { 0x4B, 'l', 'L', 0 }, { 0x4C, ';', ':', 0 },
-	{ 0x4D, 'p', 'P', 0 }, { 0x4E, '-', '_', 0 }, { 0x52, '\'', '"', 0 },
-	{ 0x54, '[', '{', 0 }, { 0x55, '=', '+', 0 }, { 0x5B, ']', '}', 0 },
-	{ 0x5D, '\\', '|', 0 }, { 0x61, '\\', '|', 0 },
-};
-/* *INDENT-ON* */
-
-/* *INDENT-OFF* */
-static const struct key fr[] =
-{
-	{ 0x0D, '\t', '\t', 0 }, { 0x15, 'a', 'A', 0 }, { 0x16, '&', '1', 0 },
-	{ 0x1A, 'w', 'W', 0 }, { 0x1B, 's', 'S', 0 }, { 0x1C, 'q', 'Q', 0 },
-	{ 0x1D, 'z', 'Z', 0 }, { 0x1E, 0, '2', '~' }, { 0x21, 'c', 'C', 0 },
-	{ 0x22, 'x', 'X', 0 }, { 0x23, 'd', 'D', 0 }, { 0x24, 'e', 'E', 0 },
-	{ 0x25, '\'', '4', '{' }, { 0x26, '"', '3', '#' }, { 0x29, ' ', ' ', 0 },
-	{ 0x2A, 'v', 'V', 0 }, { 0x2B, 'f', 'F', 0 }, { 0x2C, 't', 'T', 0 },
-	{ 0x2D, 'r', 'R', 0 }, { 0x2E, '(', '5', '[' }, { 0x31, 'n', 'N', 0 },
-	{ 0x32, 'b', 'B', 0 }, { 0x33, 'h', 'H', 0 }, { 0x34, 'g', 'G', 0 },
-	{ 0x35, 'y', 'Y', 0 }, { 0x36, '-', '6', '|' }, { 0x3A, ',', '?', 0 },
-	{ 0x3B, 'j', 'J', 0 }, { 0x3C, 'u', 'U', 0 }, { 0x3D, 0, '7', '`' },
-	{ 0x3E, '_', '8', '\\' }, { 0x41, ';', '.', 0 }, { 0x42, 'k', 'K', 0 },
-	{ 0x43, 'i', 'I', 0 }, { 0x44, 'o', 'O', 0 }, { 0x45, 0, '0', '@' },
-	{ 0x46, 0, '9', '^' }, { 0x49, ':', '/', 0 }, { 0x4A, '!', 0, 0 },
-	{ 0x4B, 'l', 'L', 0 }, { 0x4C, 'm', 'M', 0 }, { 0x4D, 'p', 'P', 0 },
-	{ 0x4E, ')', 0, ']' }, { 0x52, 0, '%', 0 }, { 0x54, '^', 0, 0 },
-	{ 0x55, '=', '+', '}' }, { 0x5B, '$', 0, 0 }, { 0x5D, '*', 0, 0 },
-	{ 0x61, '<', '>', 0 },
+	{
+		"us",
+		"`1234567890-="
+		"qwertyuiop[]"
+		"asdfghjkl;'\\"
+		"\\zxcvbnm,./",
+		"~!@#$%^&*()_+"
+		"QWERTYUIOP{}"
+		"ASDFGHJKL:\"|"
+		"|ZXCVBNM<>?",
+		""
+	},
+	{
+		"uk",
+		"`1234567890-="
+		"qwertyuiop[]"
+		"asdfghjkl;'#"
+		"\\zxcvbnm,./",
+		" !\" $%^&*()_+"
+		"QWERTYUIOP{}"
+		"ASDFGHJKL:@~"
+		"|ZXCVBNM<>?",
+		""
+	},
+	{
+		"fr",
+		" & \"'(- _  )="
+		"azertyuiop^$"
+		"qsdfghjklm *"
+		"<wxcvbn,;:!",
+		" 1234567890 +"
+		"AZERTYUIOP  "
+		"QSDFGHJKLM% "
+		">WXCVBN?./ ",
+		"\x1E" "~" "\x25" "{" "\x26" "#" "\x2E" "[" "\x36" "|"
+		"\x3D" "`" "\x3E" "\\" "\x45" "@" "\x46" "^" "\x4E" "]"
+		"\x55" "}"
+	},
+	{
+		"be",
+		" & \"'(  !  )-"
+		"azertyuiop^$"
+		"qsdfghjklm  "
+		"<wxcvbn,;:=",
+		" 1234567890 _"
+		"AZERTYUIOP *"
+		"QSDFGHJKLM% "
+		">WXCVBN?./+",
+		"\x16" "|" "\x1E" "@" "\x26" "#" "\x36" "^" "\x45" "}"
+		"\x46" "{" "\x4A" "~" "\x54" "[" "\x5B" "]" "\x5D" "`"
+		"\x61" "\\"
+	},
+	{
+		"de",
+		"^1234567890  "
+		"qwertzuiop +"
+		"asdfghjkl  #"
+		"<yxcvbnm,.-",
+		" !\" $%&/()=?`"
+		"QWERTZUIOP *"
+		"ASDFGHJKL  '"
+		">YXCVBNM;:_",
+		"\x15" "@" "\x3D" "{" "\x3E" "[" "\x45" "}" "\x46" "]"
+		"\x4E" "\\" "\x5B" "~" "\x61" "|"
+	},
+	{
+		"ch",
+		" 1234567890'^"
+		"qwertzuiop  "
+		"asdfghjkl  $"
+		"<yxcvbnm,.-",
+		" +\"* %&/()=?`"
+		"QWERTZUIOP !"
+		"ASDFGHJKL   "
+		">YXCVBNM;:_",
+		"\x1E" "@" "\x26" "#" "\x3D" "|" "\x52" "{" "\x54" "["
+		"\x55" "~" "\x5B" "]" "\x5D" "}" "\x61" "\\"
+	},
+	{
+		"es",
+		" 1234567890' "
+		"qwertyuiop`+"
+		"asdfghjkl   "
+		"<zxcvbnm,.-",
+		" !\" $%&/()=? "
+		"QWERTYUIOP^*"
+		"ASDFGHJKL   "
+		">ZXCVBNM;:_",
+		"\x0E" "\\" "\x16" "|" "\x1E" "@" "\x25" "~" "\x26" "#"
+		"\x52" "{" "\x54" "[" "\x5B" "]" "\x5D" "}"
+	},
+	{
+		"it",
+		"\\1234567890' "
+		"qwertyuiop +"
+		"asdfghjkl   "
+		"<zxcvbnm,.-",
+		"|!\" $%&/()=?^"
+		"QWERTYUIOP *"
+		"ASDFGHJKL   "
+		">ZXCVBNM;:_",
+		"\x4C" "@" "\x52" "#" "\x54" "[" "\x5B" "]"
+	},
 };
 /* *INDENT-ON* */
 
@@ -67,7 +143,7 @@ static const struct key fr[] =
 static char ring[AHEAD];
 static unsigned head;
 static unsigned tail;
-static int french;
+static const struct layout *layout = layouts;
 static uint8_t breaking;
 static uint8_t extended;
 static uint8_t shift;
@@ -75,10 +151,22 @@ static uint8_t control;
 static uint8_t altgr;
 static uint8_t caps;
 
+/* name : a value of the variable keyboard ; the first one when unknown */
 void
-kbd_open(int layout_french)
+kbd_open(const char *name)
 {
-	french = layout_french;
+	unsigned i;
+
+	layout = layouts;
+
+	for(i = 0; i < sizeof layouts / sizeof layouts[0]; i++)
+	{
+		if (strcmp(name, layouts[i].name) == 0)
+		{
+			layout = &layouts[i];
+		}
+	}
+
 	head = tail = 0;
 	breaking = extended = shift = control = altgr = caps = 0;
 	KB_STATUS = 0x09;			/* errors cleared, enabled, no interrupt */
@@ -166,29 +254,59 @@ decode(uint8_t code)
 static int
 character(uint8_t code, int shift, int control, int altgr)
 {
-	const struct key *k = french ? fr : us;
-	unsigned i, n =
-			french ? sizeof fr / sizeof fr[0] : sizeof us / sizeof us[0];
+	const char *a;
+	unsigned i;
+	int letter;
+	char c;
 
-	for(i = 0; i < n; i++)
+	if (code == 0x0D)
 	{
-		if (k[i].code == code)
-		{
-			char c = k[i].normal;
-			int letter = (c >= 'a' && c <= 'z');
-
-			if (control && letter)
-			{
-				return c & 0x1F;
-			}
-
-			c = altgr ? k[i].altgr : (shift ^ (caps &&
-							letter)) ? k[i].shifted : c;
-			return c != 0 ? c : -1;
-		}
+		return '\t';
 	}
 
-	return -1;
+	if (code == 0x29)
+	{
+		return ' ';
+	}
+
+	for(i = 0; i < KEYS && position[i] != code; i++)
+	{
+	}
+
+	if (i == KEYS)
+	{
+		return -1;
+	}
+
+	c = layout->normal[i];
+	letter = (c >= 'a' && c <= 'z');
+
+	if (control && letter)
+	{
+		return c & 0x1F;
+	}
+
+	if (altgr)
+	{
+		for(a = layout->altgr; a[0] != '\0' && (uint8_t) a[0] != code; a += 2)
+		{
+		}
+
+		if (a[0] == '\0')
+		{
+			return -1;
+		}
+
+		/* AltGr and Shift on [ and ] : { and } */
+		return (shift && (a[1] == '[' || a[1] == ']')) ? a[1] + 0x20 : a[1];
+	}
+
+	if (shift ^ (caps && letter))
+	{
+		c = layout->shifted[i];
+	}
+
+	return c != ' ' ? c : -1;
 }
 
 static void

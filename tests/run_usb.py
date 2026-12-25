@@ -98,5 +98,34 @@ check('no keyboard at all : the serial line', ok and b'on the screen' not in b.l
       repr(b.log[-300:]))
 b.stop()
 
+# halt : the console borrows the controller of the system, the keys typed there
+# say continue (twice : the kernel halts again), then the system finds its own
+open(path('mram.bin'), 'wb').write(b'\xff' * 0x8000)
+b = Board(STICK)
+b.console()
+b.cmd('set bootdef_dev dku3.0')
+b.cmd('set boot_file /kernel')
+b.cmd('set boot_osflags halt,usb')
+b.cmd('set auto_action boot')
+b.stop()
+# c and enter for each halt, pressed just before it : what is typed while the console says that it continues is
+# dropped
+presses = ';'.join(['set usb press=%X' % u for u in usages('c\r')] + ['go'])
+b = Board('set ps2 nokeyboard\nset gfx monitor=1280x1024\n' + STICK
+          + 'expect "mramvar=" %s\nexpect "lost=" %s\n' % (presses, presses), 'k2')
+ok = b.expect(b'iomhigh=', timeout=600) and b.expect(b'END\r\n', timeout=60)
+b.stop()
+out = b.log.decode('latin-1') + '\n' + '\n'.join(read_screen('k2', 1)[0] or [])
+found = dict(re.findall(r'(usb\w+|iom\w*|lost2?)=([0-9a-f]{8})', out))
+check('halted : the USB keyboard says continue, twice',
+      ok and found.get('lost') == found.get('lost2') == '00000000', out[-1500:])
+check('the USB controller given back to the system',
+      [found.get(k) for k in ('usbintr', 'usbseg', 'usbper', 'usbasync')]
+      == ['00000015', '00000005', '01234000', '01235660']
+      and int(found.get('usbcmd', '1'), 16) & 0x31 == 0, out[-900:])
+check('the system starts with the USB stopped', found.get('usbrun') == '00000000', out[-900:])
+check('its IOMMU window as before', found.get('iom') == '45230100'
+      and found.get('iomhigh') == '452301e0', out[-900:])
+
 print('%d checks, %d failed' % (checks, bad))
 sys.exit(1 if bad else 0)

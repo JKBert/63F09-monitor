@@ -260,6 +260,11 @@ check('scrolling', text is not None and len(text) == (1024 - 32) // 22 and '>>> 
 text, w, h = screen_session('s3', '', ['set keyboard fr', 'qz;'], 1)
 all_text = '\n'.join(text or [])
 check('French layout', 'unknown command: awm' in all_text, all_text[-500:])
+# the German layout : y and z are exchanged, the key of the minus gives the sharp s (nothing), slash is the key of -
+open(path('mram.bin'), 'wb').write(b'\xff' * 0x8000)
+text, w, h = screen_session('s4', '', ['set keyboard de', 'yz-/'], 1)
+all_text = '\n'.join(text or [])
+check('German layout', 'unknown command: zy-' in all_text, all_text[-500:])
 
 # ------------------------------------------------------------------ automatic choice : what is there
 open(path('mram.bin'), 'wb').write(b'\xff' * 0x8000)
