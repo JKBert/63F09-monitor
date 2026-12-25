@@ -135,14 +135,15 @@ _start:
         orcc    #$50
 ; every core starts from the reset vector : only the core 0 runs the monitor.  The others touch nothing (no stack, no RAM of
 ; the monitor written) and go where the system says, X = that address, MD = $39, every interrupt masked.
-        lda     BAC+1           ; the bit of this core
+        lda     BAC+1           ; the bit of this core ; 0 : a SoC with one core only
         cmpa    #$01
-        beq     core0
+        bls     core0
 core_wait:
         ldx     >SMPGO
         beq     core_wait
         jmp     ,x
 core0:
+        lda     #$01
         sta     BAC             ; the others stopped (after a reset which left them started)
         clr     WDG+4           ; after a reset by the watchdog it stays armed, with the same short time
 ; the LEDs before anything that can fail ; no stack, no RAM
@@ -715,7 +716,7 @@ u\n:    pshs    d,x
         vstub   \n
         .endr
 v24:    jmp     [HOOKS+4*24]
-u24:    bitmd   #$40            ; Z = 0 : illegal instruction
+u24:    bitmd   #$C0            ; N Z : the cause, MD(7:6) (un_trap)
         pshs    d,x             ; (no flag changed)
         tfr     cc,a
         sta     CAUSE
@@ -753,12 +754,19 @@ un_cc:  lbsr    crlf
         sta     1,s
         puls    a
         rti
-un_trap:
+un_trap:                        ; N Z of the BITMD : 00 illegal instruction, 01 privilege,
+        lda     CAUSE           ; 10 division by zero, 11 page fault
+        anda    #$0C
         ldx     #msg_illegal
-        lda     CAUSE
-        bita    #$04            ; the Z flag of the BITMD
+        tsta                    ; (LDX has changed Z)
+        beq     un_t1
+        ldx     #msg_priv
+        cmpa    #$04
         beq     un_t1
         ldx     #msg_divzero
+        cmpa    #$08
+        beq     un_t1
+        ldx     #msg_pagefault
 un_t1:  lbsr    puts
         lbra    restart
 un_eirq:                        ; a level that cannot be masked alone : every EIRQ masked, the ACIA0 polled
@@ -1293,7 +1301,9 @@ msg_fpus:    .asciz "shared FPU"
 msg_irq:     .asciz "\r\nunexpected interrupt, vector "
 msg_irqn:    .asciz " (0-23 EIRQ, 24 TRAP, 25-30 SWI3 SWI2 FIRQ IRQ SWI NMI)"
 msg_illegal: .asciz ": illegal instruction\r\n"
-msg_divzero: .asciz ": division by zero or page fault\r\n"
+msg_divzero: .asciz ": division by zero\r\n"
+msg_pagefault: .asciz ": page fault\r\n"
+msg_priv:    .asciz ": privilege violation\r\n"
 msg_masked:  .asciz "\r\nEIRQ masked, ACIA0 polled until reset\r\n"
 msg_help:    .ascii "d adr [n]           dump (Ctrl-C stops)\r\nrb|rw|rl|rq adr     one access of 1, 2, 4 or 8 bytes\r\n"
              .ascii "wb|ww|wl|wq adr v   write\r\nf adr n byte        fill\r\nc src dst n         copy (no overlap)\r\n"
