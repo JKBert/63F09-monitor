@@ -630,7 +630,7 @@ disk_open(const char *name, struct disk *d)
 
 	if (d->bus == BUS_USB)
 	{
-		if (console_halted() || usb_disk_open(d->port, &d->sectors) != 0)
+		if (usb_disk_open(d->port, &d->sectors) != 0)
 		{
 			print("%s: no disk\n", name);
 			return -1;
@@ -800,7 +800,7 @@ show_devices(void)
 	d.bus = BUS_USB;
 	d.optical = 0;
 
-	for(d.port = 0; d.port < 9 && !console_halted(); d.port++)
+	for(d.port = 0; d.port < 9; d.port++)
 	{
 		char model[25];
 		char name[5] = "dku0";

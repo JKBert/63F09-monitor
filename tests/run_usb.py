@@ -127,5 +127,28 @@ check('the system starts with the USB stopped', found.get('usbrun') == '00000000
 check('its IOMMU window as before', found.get('iom') == '45230100'
       and found.get('iomhigh') == '452301e0', out[-900:])
 
+# the disks in a halted console (on the serial line) : the controller of the system is borrowed for them
+open(path('mram.bin'), 'wb').write(b'\xff' * 0x8000)
+b = Board(STICK)
+b.console()
+out = b.cmd('boot dku3.0 -file /kernel -flags halt,usb', timeout=300)
+check('halted by a system booted from the USB', 'halted by the system' in out, out[-600:])
+out = b.cmd('ls dku3.0 /')
+check('halted : ls on the USB disk', 'note.txt' in out.lower(), out)
+out = b.cmd('show device')
+check('halted : show device finds it on its port', re.search(r'dku3 +40 MB +SIMH +63F09 USB DISK', out), out)
+out = b.cmd('c', timeout=200)
+check('continue, halted again', 'halted by the system' in out, out[-600:])
+out = b.cmd('cat dku3.0 /note.txt')
+check('halted : cat on the USB disk', 'under the PCIe' in out, out)
+out = b.cmd('c', what=b'END\r\n', timeout=200)
+found = dict(re.findall(r'(usb\w+|iom\w*)=([0-9a-f]{8})', out))
+check('the controller given back after the disks',
+      [found.get(k) for k in ('usbintr', 'usbseg', 'usbper', 'usbasync')]
+      == ['00000015', '00000005', '01234000', '01235660'] and found.get('usbctrl') == '00000101', out[-900:])
+check('both IOMMU windows as before', (found.get('iom'), found.get('iomhigh'), found.get('iomdata'),
+      found.get('iomdatahigh')) == ('45230100', '452301e0', '78560000', '785600e0'), out[-900:])
+b.stop()
+
 print('%d checks, %d failed' % (checks, bad))
 sys.exit(1 if bad else 0)

@@ -19,8 +19,9 @@ it needs `set amc norchips=2`.
 | `ewa0`, `ewb0` | Ethernet of the SoC (100 Mbit/s), of the companion (1 Gbit/s) |
 
 A partition is `dka0.0`. A boot keyboard on the USB works as the PS/2 one (no automatic repeat). In a halted console, the
-USB controller of the stopped system is borrowed for the keyboard without any reset, and given back at `continue` as it
-was ; the other USB devices are not read then.
+USB controller of the stopped system is borrowed without any reset for the keyboard and the disks, and given back at
+`continue` as it was. A halted system must have no command of a USB disk in progress, and does the reset recovery of its
+USB disks after `continue` (`boot.h`) : those which the console has read have new data toggles.
 
 Network : DHCP, or `set net_mode static` with `net_addr`, `net_mask`, `net_gateway`, `net_server`. The file is the one of the
 command (`-file`), else `net_file`, else the one the server names. `ls` does not exist there, `cat` and `boot` do. IPv4 only.

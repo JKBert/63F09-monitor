@@ -5,10 +5,12 @@
    words big endian (X_CTRL.DESC_BE).  The controller writes the memory by
    itself : usb_close() stops it before anything else uses the memory.
 
-   While a system is halted, the controller is its own.  For the keyboard only,
-   the console borrows it without any reset (borrow()) : the schedules of the
-   system are stopped, control transfers alone are used (they change no data
-   toggle), and release() puts everything back before the system continues.
+   While a system is halted, the controller is its own : the console borrows it
+   without any reset (borrow()), the schedules of the system stopped, and
+   release() puts everything back before the system continues.  The keyboard is
+   read with control transfers alone, which change no data toggle.  A disk which
+   is read gets new toggles (recover()) : the system has to do the same after
+   continue (boot.h).
 
    A device is not trusted : every length which it gives is bounded, every wait
    ends.
@@ -75,6 +77,8 @@ struct disk_device
 	uint16_t mps_out;
 	uint8_t toggle_in;
 	uint8_t toggle_out;
+	uint8_t interface;
+	uint8_t recovered;			/* borrowed : it has had its new toggles */
 };
 
 static struct disk_device disks[DISKS];
@@ -99,6 +103,7 @@ static struct
 	uint32_t async;
 	uint32_t ctrl;
 	struct iom_window window;
+	struct iom_window data;
 } saved;
 static uint8_t keyboard_interface;
 static uint8_t keyboard_protocol;	/* before SET_PROTOCOL */
@@ -371,6 +376,37 @@ bulk(struct disk_device *k, int in, uint32_t address, uint32_t n)
 
 /* --------------------------------------------------------- mass storage */
 
+/* The reset recovery of the bulk only transport : both toggles start again at
+   0, in the device and here.  0 : done. */
+static int
+recover(struct disk_device *k)
+{
+	k->toggle_in = k->toggle_out = 0;
+
+	if (control(&k->dev, 0x21, 255, 0, k->interface, 0) != 0
+			|| control(&k->dev, 0x02, 1, 0, (uint16_t) (0x80 | k->in), 0) != 0
+			|| control(&k->dev, 0x02, 1, 0, k->out, 0) != 0)
+	{
+		return -1;
+	}
+
+	return 0;
+}
+
+/* The transport of k has failed : everything starts again next time */
+static void
+broken(struct disk_device *k)
+{
+	if (borrowed)
+	{
+		k->recovered = 0;
+	}
+	else
+	{
+		usb_close();
+	}
+}
+
 /* A SCSI command of cdb_length bytes, n bytes of data from the device.
    0 : done, 1 : the device says no, -1 : the transport failed. */
 static int
@@ -380,6 +416,17 @@ scsi(struct disk_device *k, const uint8_t *cdb, unsigned cdb_length,
 	volatile uint8_t *c = (volatile uint8_t *) COMMAND;
 	volatile uint8_t *s = (volatile uint8_t *) STATUS;
 	unsigned i;
+
+	/* the toggles of a halted system are not known */
+	if (borrowed && !k->recovered)
+	{
+		if (recover(k) != 0)
+		{
+			return -1;
+		}
+
+		k->recovered = 1;
+	}
 
 	tag++;
 	memset((void *) COMMAND, 0, 31);
@@ -461,7 +508,7 @@ usb_disk_open(unsigned port, uint64_t *sectors)
 	{
 		if (r < 0)
 		{
-			usb_close();
+			broken(k);
 		}
 
 		return -1;
@@ -534,10 +581,9 @@ usb_disk_read(unsigned port, uint32_t lba, uint32_t count, uint32_t address)
 
 		if (r != 0)
 		{
-			/* a broken transport : everything starts again next time */
 			if (r < 0)
 			{
-				usb_close();
+				broken(&disks[port]);
 			}
 
 			return -1;
@@ -809,6 +855,7 @@ enumerate(struct device *d, unsigned unit)
 		k->mps_in = mps_in;
 		k->mps_out = mps_out;
 		k->toggle_in = k->toggle_out = 0;
+		k->interface = interface;
 	}
 
 	return (int) device_class;
@@ -907,10 +954,59 @@ boot_interface(unsigned n)
 	return -1;
 }
 
-/* d answers, its class is not a hub : 1, it is the keyboard, now in the boot
-   protocol */
+/* The bulk only mass storage in the n bytes of a configuration at DATA : its
+   interface and endpoints in k.  0 : there is one. */
 static int
-take_keyboard(const struct device *d)
+storage_interface(struct disk_device *k, unsigned n)
+{
+	const volatile uint8_t *p = (const volatile uint8_t *) DATA;
+	unsigned at;
+	int inside = 0;
+
+	k->in = k->out = 0;
+
+	for(at = 0; at + 2 <= n && p[at] >= 2 && at + p[at] <= n; at += p[at])
+	{
+		if (p[at + 1] == 4 && p[at] >= 9)
+		{
+			if (inside && k->in != 0 && k->out != 0)
+			{
+				break;
+			}
+
+			inside = p[at + 5] == 8 && p[at + 6] == 6 && p[at + 7] == 0x50;
+			k->interface = p[at + 2];
+			k->in = k->out = 0;
+		}
+		else if (inside && p[at + 1] == 5 && p[at] >= 7 && (p[at + 3] & 3) == 2)
+		{
+			unsigned mps = (p[at + 4] | ((unsigned) p[at + 5] << 8)) & 0x7FF;
+
+			if (mps == 0 || mps > 512 || (p[at + 2] & 0x0F) == 0)
+			{
+				continue;
+			}
+
+			if ((p[at + 2] & 0x80) != 0)
+			{
+				k->in = p[at + 2] & 0x0F;
+				k->mps_in = (uint16_t) mps;
+			}
+			else
+			{
+				k->out = p[at + 2] & 0x0F;
+				k->mps_out = (uint16_t) mps;
+			}
+		}
+	}
+
+	return (k->in != 0 && k->out != 0) ? 0 : -1;
+}
+
+/* d answers, its class is not a hub.  The keyboard, when none is known, is put
+   in the boot protocol.  2 : a disk which the system has configured, in k. */
+static int
+take(const struct device *d, struct disk_device *k)
 {
 	const volatile uint8_t *p = (const volatile uint8_t *) DATA;
 	unsigned total;
@@ -924,28 +1020,43 @@ take_keyboard(const struct device *d)
 	total = p[2] | ((unsigned) p[3] << 8);
 	total = total > 256 ? 256 : total;
 
-	if (total < 9 || control(d, 0x80, 6, 0x0200, 0, total) != (int) total
-			|| (interface = boot_interface(total)) < 0)
+	if (total < 9 || control(d, 0x80, 6, 0x0200, 0, total) != (int) total)
 	{
 		return 0;
 	}
 
-	/* 1 : report, the one after a reset, when the device does not say */
-	keyboard_protocol = 1;
+	interface = boot_interface(total);
 
-	if (control(d, 0xA1, 3, 0, (uint16_t) interface, 1) == 1 && p[0] == 0)
+	if (interface >= 0 && !has_keyboard)
 	{
-		keyboard_protocol = 0;
+		/* 1 : report, the one after a reset, when the device does not say */
+		keyboard_protocol = 1;
+
+		if (control(d, 0xA1, 3, 0, (uint16_t) interface, 1) == 1 && p[0] == 0)
+		{
+			keyboard_protocol = 0;
+		}
+
+		if (control(d, 0x21, 11, 0, (uint16_t) interface, 0) != 0)
+		{
+			return 0;
+		}
+
+		keyboard = *d;
+		keyboard_interface = (uint8_t) interface;
+		has_keyboard = 1;
+		return 1;
 	}
 
-	if (control(d, 0x21, 11, 0, (uint16_t) interface, 0) != 0)
+	if (storage_interface(k, total) != 0
+			|| control(d, 0x80, 8, 0, 0, 1) != 1 || p[0] == 0)
 	{
 		return 0;
 	}
 
-	keyboard = *d;
-	keyboard_interface = (uint8_t) interface;
-	return 1;
+	k->dev = *d;
+	k->recovered = 0;
+	return 2;
 }
 
 /* The device at the address of d, if any : its class and the size of its
@@ -967,20 +1078,123 @@ probe(struct device *d)
 	return p[4];
 }
 
-/* The addresses are those which the system gave : they are all tried, first
-   at high speed (which finds the hubs), then behind the slow ports of the
-   hubs.  1 : the keyboard is found. */
-static int
-find_keyboard(void)
+/* The port of the hub h is suspended for a moment : a device which does not
+   answer any more is behind it.  Returns a bit for each of the n devices. */
+static unsigned
+behind(const struct device *h, unsigned port, const struct device *const *d,
+		unsigned n)
+{
+	unsigned found = 0;
+	unsigned i;
+
+	if (control(h, 0x23, 3, 2, (uint16_t) port, 0) != 0)	/* PORT_SUSPEND */
+	{
+		return 0;
+	}
+
+	delay(20);
+
+	for(i = 0; i < n; i++)
+	{
+		struct device copy = *d[i];
+
+		if (probe(&copy) < 0)
+		{
+			found |= 1U << i;
+		}
+	}
+
+	(void) control(h, 0x23, 1, 2, (uint16_t) port, 0);		/* resume */
+	delay(50);
+	(void) control(h, 0x23, 1, 18, (uint16_t) port, 0);		/* its change */
+	return found;
+}
+
+/* The number of ports of a hub, 8 at most */
+static unsigned
+hub_ports(const struct device *h)
 {
 	const volatile uint8_t *p = (const volatile uint8_t *) DATA;
+
+	if (control(h, 0xA0, 6, 0x2900, 0, 9) < 7 || p[1] != 0x29)
+	{
+		return 0;
+	}
+
+	return p[2] > 8 ? 8 : p[2];
+}
+
+/* The status of a port : connected and enabled */
+static int
+port_status(const struct device *h, unsigned port, uint8_t *speed)
+{
+	const volatile uint8_t *p = (const volatile uint8_t *) DATA;
+
+	if (control(h, 0xA3, 0, 0, (uint16_t) port, 4) != 4 || (p[0] & 3) != 3)
+	{
+		return -1;
+	}
+
+	*speed = (p[1] & 4) != 0 ? HIGH : (p[1] & 2) != 0 ? LOW : FULL;
+	return 0;
+}
+
+/* The hub of the board among those found : the one which no port of another
+   hides.  The disks are numbered by its ports. */
+static unsigned
+board_hub(const struct device *hubs, unsigned count)
+{
+	unsigned h;
+	unsigned other;
+	unsigned port;
+
+	for(h = 0; count > 1 && h < count; h++)
+	{
+		const struct device *one = &hubs[h];
+		int nested = 0;
+
+		for(other = 0; other < count && !nested; other++)
+		{
+			unsigned ports = other != h ? hub_ports(&hubs[other]) : 0;
+
+			for(port = 1; port <= ports && !nested; port++)
+			{
+				uint8_t speed;
+
+				nested = port_status(&hubs[other], port, &speed) == 0
+						&& behind(&hubs[other], port, &one, 1) != 0;
+			}
+		}
+
+		if (!nested)
+		{
+			return h;
+		}
+	}
+
+	return 0;
+}
+
+/* The addresses are those which the system gave : they are all tried, first
+   at high speed (which finds the hubs), then behind the slow ports of the
+   hubs.  A fast disk does not say its port : each port of the board hub is
+   suspended in turn.  1 : a keyboard or a disk is found. */
+static int
+scan_bus(void)
+{
 	struct device hubs[4];
+	struct disk_device fast[DISKS];
+	struct disk_device k;
 	struct device d;
 	unsigned count = 0;
+	unsigned nfast = 0;
 	unsigned address;
+	unsigned board;
 	unsigned h;
+	unsigned i;
 	unsigned port;
 	unsigned ports;
+	int found = 0;
 
 	for(address = 1; address <= 127; address++)
 	{
@@ -998,31 +1212,28 @@ find_keyboard(void)
 				hubs[count++] = d;
 			}
 		}
-		else if (class >= 0 && take_keyboard(&d))
+		else if (class >= 0 && take(&d, &k) == 2 && nfast < DISKS)
 		{
-			return 1;
+			fast[nfast++] = k;
 		}
 	}
 
+	board = board_hub(hubs, count);
+
 	for(h = 0; h < count; h++)
 	{
-		if (control(&hubs[h], 0xA0, 6, 0x2900, 0, 9) < 7 || p[1] != 0x29)
-		{
-			continue;
-		}
-
-		ports = p[2] > 8 ? 8 : p[2];
+		ports = hub_ports(&hubs[h]);
 
 		for(port = 1; port <= ports; port++)
 		{
-			/* connected and enabled, not at high speed */
-			if (control(&hubs[h], 0xA3, 0, 0, (uint16_t) port, 4) != 4
-					|| (p[0] & 3) != 3 || (p[1] & 4) != 0)
+			uint8_t speed;
+
+			if (port_status(&hubs[h], port, &speed) != 0 || speed == HIGH)
 			{
 				continue;
 			}
 
-			d.speed = (p[1] & 2) != 0 ? LOW : FULL;
+			d.speed = speed;
 			d.hub = hubs[h].address;
 			d.port = (uint8_t) port;
 
@@ -1033,21 +1244,77 @@ find_keyboard(void)
 				d.address = (uint8_t) address;
 				class = probe(&d);
 
-				if (class >= 0 && class != 9 && take_keyboard(&d))
+				if (class >= 0 && class != 9)
 				{
-					return 1;
+					if (take(&d, &k) == 2 && h == board && port < DISKS)
+					{
+						disks[port] = k;
+						found = 1;
+					}
+
+					break;				/* one device by port */
 				}
 			}
 		}
 	}
 
-	return 0;
+	if (count == 0 && nfast != 0)
+	{
+		disks[0] = fast[0];				/* on the root port */
+		found = 1;
+	}
+
+	ports = (count != 0 && nfast != 0) ? hub_ports(&hubs[board]) : 0;
+
+	for(port = 1; port <= ports && port < DISKS; port++)
+	{
+		const struct device *list[DISKS];
+		uint8_t speed;
+		unsigned hidden;
+
+		if (port_status(&hubs[board], port, &speed) != 0 || speed != HIGH)
+		{
+			continue;
+		}
+
+		for(i = 0; i < nfast; i++)
+		{
+			list[i] = &fast[i].dev;
+		}
+
+		hidden = behind(&hubs[board], port, list, nfast);
+
+		/* one only : else it is a second hub, not read */
+		for(i = 0; i < nfast; i++)
+		{
+			if (hidden == 1U << i)
+			{
+				disks[port] = fast[i];
+				found = 1;
+			}
+		}
+	}
+
+	return found || has_keyboard;
 }
 
 /* Give the controller back as it was */
 static void
 release(void)
 {
+	unsigned i;
+
+	/* the disks which were read, ready for the recovery of the system */
+	for(i = 0; i < DISKS; i++)
+	{
+		if (disks[i].in != 0 && disks[i].recovered)
+		{
+			(void) recover(&disks[i]);
+		}
+
+		disks[i].in = 0;
+	}
+
 	if (has_keyboard && keyboard_protocol != 0)
 	{
 		(void) control(&keyboard, 0x21, 11, keyboard_protocol,
@@ -1058,6 +1325,7 @@ release(void)
 	USB(USBCMD) = RUN;
 	(void) await(0xE0040000UL + USBSTS, 0xC000, 0, 100);
 	iommu_close(IOM_USB, IOM_STATIC, &saved.window);
+	iommu_close(IOM_USB, IOM_DATA, &saved.data);
 	/* the completions and errors of the console alone */
 	USB(USBSTS) = USB(USBSTS) & ~saved.status & 0x03;
 	USB(X_CTRL) = saved.ctrl;
@@ -1070,11 +1338,13 @@ release(void)
 	started = 0;
 }
 
-/* The port is enabled : the keyboard of a halted system, without any reset.
-   0 : found. */
+/* The port is enabled : the keyboard and the disks of a halted system, without
+   any reset.  0 : something was found. */
 static int
 borrow(void)
 {
+	unsigned i;
+
 	saved.cmd = USB(USBCMD);
 	saved.intr = USB(USBINTR);
 	USB(USBINTR) = 0;
@@ -1097,6 +1367,8 @@ borrow(void)
 	memset((void *) FRAMES, 0, 0x2000);
 	iommu_open(IOM_USB, IOM_STATIC, FRAMES, 0x2000,
 			IOM_READ | IOM_WRITE, &saved.window);
+	/* saved, and closed until a disk is read */
+	iommu_open(IOM_USB, IOM_DATA, FRAMES, 0, IOM_WRITE, &saved.data);
 	USB(CTRLDSSEGMENT) = 0;
 	USB(X_CTRL) = 0x001;
 	has_keyboard = 0;
@@ -1105,13 +1377,17 @@ borrow(void)
 	memset(held, 0, sizeof(held));
 	failures = 0;
 
-	if (!find_keyboard())
+	for(i = 0; i < DISKS; i++)
+	{
+		disks[i].in = 0;
+	}
+
+	if (!scan_bus())
 	{
 		release();
 		return -1;
 	}
 
-	has_keyboard = 1;
 	polled = now();
 	return 0;
 }

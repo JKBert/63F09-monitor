@@ -8,6 +8,8 @@
 #define USB(r)          (*(volatile uint32_t *) (0xE0040000UL + (r)))
 #define IOM_USB_2       (*(volatile uint32_t *) (0xE0050000UL + 8 * 62))
 #define IOM_USB_2_HIGH  (*(volatile uint32_t *) (0xE0050004UL + 8 * 62))
+#define IOM_USB_3       (*(volatile uint32_t *) (0xE0050000UL + 8 * 63))
+#define IOM_USB_3_HIGH  (*(volatile uint32_t *) (0xE0050004UL + 8 * 63))
 
 uint8_t entry_cc;
 uint32_t entry_magic;
@@ -190,6 +192,8 @@ kmain(void)
 		USB(0x18) = 0x15;			/* USBINTR */
 		IOM_USB_2 = 0x45230100UL;	/* a window, little endian registers */
 		IOM_USB_2_HIGH = 0x452301E0UL;
+		IOM_USB_3 = 0x78560000UL;
+		IOM_USB_3_HIGH = 0x785600E0UL;
 	}
 
 	if (has((const char *) b->osflags, "halt"))
@@ -209,6 +213,8 @@ kmain(void)
 		line("usbctrl", USB(0x60));
 		line("iom", IOM_USB_2);
 		line("iomhigh", IOM_USB_2_HIGH);
+		line("iomdata", IOM_USB_3);
+		line("iomdatahigh", IOM_USB_3_HIGH);
 	}
 
 	text("END\r\n");

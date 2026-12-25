@@ -47,9 +47,13 @@ struct boot_region
    halt : JSR to this address gives the machine to the console, which prompts ;
    "continue" returns after the JSR with every register as it was. Before : MMU
    off, 32-bit mode as received, supervisor, a stack, IRQ, FIRQ and EIRQ masked,
-   the other cores stopped, no transfer of the disks in progress. After : EIRQ
-   are still masked, and the system sets again the devices it uses (ACIA0,
-   screen, keyboard, disks) : the console has used them. The reserved regions
+   the other cores stopped, no transfer of the disks in progress (the USB ones
+   included : no command of the bulk only transport without its status).  After :
+   EIRQ are still masked, and the system sets again the devices it uses (ACIA0,
+   screen, keyboard, disks) : the console has used them.  On every USB disk it
+   does the reset recovery (Bulk-Only Mass Storage Reset, then
+   CLEAR_FEATURE(ENDPOINT_HALT) on both endpoints) : the data toggles have
+   changed if the console has read it. The reserved regions
    must not have been written.
 
    smp_start : every core starts from the reset vector, in the monitor ; a core
