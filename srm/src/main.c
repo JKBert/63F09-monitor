@@ -265,16 +265,17 @@ commands[] = {
 	{"restart", restart},
 };
 
-#define AUTO_DELAY      5		/* seconds */
+#define AUTO_DELAY      5		/* seconds, if boot_delay cannot be read */
 
-/* set auto_action boot : the console boots by itself, unless Ctrl-C is typed in
-   time */
+/* set auto_action boot : the console boots by itself after boot_delay seconds,
+   the time the disks need to start, unless Ctrl-C is typed before */
 static void
 auto_boot(void)
 {
 	static char name[] = "boot";
 	static char *argv[] = { name };
-	unsigned left = AUTO_DELAY;
+	int delay;
+	unsigned left;
 	uint32_t n;
 	uint8_t last;
 	uint8_t now;
@@ -284,7 +285,9 @@ auto_boot(void)
 		return;
 	}
 
-	print("boot in %u s (Ctrl-C to stop)\n", AUTO_DELAY);
+	delay = parse_seconds(get_variable("boot_delay"));
+	left = delay < 0 ? AUTO_DELAY : (unsigned) delay;
+	print("boot in %u s (Ctrl-C to stop)\n", left);
 	last = rtc_seconds();
 
 	/* a clock which stands still does not hold the console */
@@ -304,6 +307,13 @@ auto_boot(void)
 			left--;
 			n = 0;
 		}
+	}
+
+	/* with no delay too */
+	if (interrupted())
+	{
+		print("stopped\n");
+		return;
 	}
 
 	boot_command(1, argv);

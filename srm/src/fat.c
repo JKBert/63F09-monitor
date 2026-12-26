@@ -322,7 +322,7 @@ directory(uint64_t id, entry_fn f, void *context)
 					child |= (uint64_t) le32(e + 28) << 32;
 				}
 
-				if (f(name, child, context) != 0)
+				if (f(name, child, 1, context) != 0)
 				{
 					return 0;
 				}

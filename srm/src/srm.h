@@ -43,6 +43,7 @@ void put_char(char c);
 unsigned utf8_next(const uint8_t *s, unsigned n, uint32_t *code);
 /* %s %c %d %u %x, width, 0 ; l for 32 bits is implied (int has 32 bits) */
 void print(const char *format, ...);
+int parse_seconds(const char *v);		/* 0 to 600, else -1 */
 int interrupted(void);			/* Ctrl-C typed */
 int get_line(char *line, int size);	/* 0 : Ctrl-C */
 int parse_hex(const char *s, uint64_t *v);	/* 0 : done */

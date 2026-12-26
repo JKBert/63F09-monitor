@@ -17,6 +17,8 @@ struct search
 	unsigned length;
 	int fold;
 	int found;
+	int versions;				/* the whole directory has to be read */
+	uint32_t version;			/* the highest one seen */
 	uint64_t id;
 };
 
@@ -28,7 +30,7 @@ lower(uint32_t c)
 }
 
 static int
-match(const char *name, uint64_t id, void *context)
+match(const char *name, uint64_t id, uint32_t version, void *context)
 {
 	struct search *s = context;
 	const uint8_t *a = (const uint8_t *) name;
@@ -70,9 +72,14 @@ match(const char *name, uint64_t id, void *context)
 		return 0;
 	}
 
-	s->id = id;
-	s->found = 1;
-	return 1;
+	if (!s->found || version > s->version)
+	{
+		s->id = id;
+		s->version = version;
+		s->found = 1;
+	}
+
+	return !s->versions;
 }
 
 struct gather
@@ -165,6 +172,8 @@ lookup(const struct filesystem *fs, const char *path, struct node *n)
 
 		s.fold = fs->fold;
 		s.found = 0;
+		s.version = 0;
+		s.versions = (fs == &ods09_fs);
 
 		if (fs->directory(stack[depth], match, &s) != 0 || !s.found ||
 				fs->stat(s.id, n) != 0)
@@ -297,6 +306,7 @@ fs_find(const struct filesystem *fs, const char *path, struct node *n)
 struct entry
 {
 	uint64_t id;
+	uint32_t version;
 	char name[NAME_MAX + 1];
 };
 
@@ -308,7 +318,7 @@ struct list
 };
 
 static int
-collect(const char *name, uint64_t id, void *context)
+collect(const char *name, uint64_t id, uint32_t version, void *context)
 {
 	struct list *l = context;
 
@@ -317,7 +327,20 @@ collect(const char *name, uint64_t id, void *context)
 		return 0;
 	}
 
+	/* one line by name : the versions of a file mostly follow each other */
+	if (l->n != 0 && strcmp(l->e[l->n - 1].name, name) == 0)
+	{
+		if (version > l->e[l->n - 1].version)
+		{
+			l->e[l->n - 1].id = id;
+			l->e[l->n - 1].version = version;
+		}
+
+		return 0;
+	}
+
 	l->e[l->n].id = id;
+	l->e[l->n].version = version;
 	strcpy(l->e[l->n].name, name);
 	l->order[l->n] = (uint16_t) l->n;
 	return ++l->n == ENTRIES;
@@ -445,6 +468,17 @@ list_files(int argc, char **argv)
 	for(i = 0; i < l.n && !interrupted(); i++)
 	{
 		const struct entry *e = &l.e[l.order[i]];
+
+		/* versions apart, in two blocks : the sort brought them together */
+		while(i + 1 < l.n && strcmp(l.e[l.order[i + 1]].name, e->name) == 0)
+		{
+			i++;
+
+			if (l.e[l.order[i]].version > e->version)
+			{
+				e = &l.e[l.order[i]];
+			}
+		}
 
 		if (fs->stat(e->id, &n) != 0)
 		{

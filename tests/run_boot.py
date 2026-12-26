@@ -186,6 +186,21 @@ check('auto_action boot : a failure gives the prompt', ok and b'/boot/nothing: n
 b.cmd('set auto_action wait')
 b.stop()
 
+# boot_delay : refused out of its range, then announced and obeyed
+b = Board(drives)
+b.console()
+for wrong in ('601', '-1', 'x', '0005', '99999999999'):
+    check('boot_delay %s refused' % wrong, '0 to 600 seconds' in b.cmd('set boot_delay ' + wrong), wrong)
+for c in ('set boot_delay 2', 'set boot_file /boot/nothing', 'set auto_action boot'):
+    b.cmd(c)
+b.stop()
+b = Board(drives)
+b.console()
+check('boot_delay kept', 'boot in 2 s' in b.log.decode('latin-1'), repr(b.log[-300:]))
+b.cmd('set auto_action wait')
+b.cmd('set boot_delay 5')
+b.stop()
+
 # ------------------------------------------------------------------ the refusals : the console stays
 b = Board(drives)
 b.console()

@@ -52,7 +52,8 @@ addresses. The booted system has its own drivers and needs no service of the con
 `halt` address of the HWRPB (`continue` returns), and start its other cores through `smp_start` (monitor version 3, which
 parks the cores other than 0). The conditions are written in `boot.h`.
 
-`set auto_action boot` : at each start the console boots after 5 seconds, unless Ctrl-C is typed.
+`set auto_action boot` : at each start the console boots after `boot_delay` seconds (0 to 600, 5 by default : the time
+the disks need to start), unless Ctrl-C is typed before.
 
 ## SRM console : still to do
 

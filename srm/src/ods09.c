@@ -399,22 +399,24 @@ directory(uint64_t fid, entry_fn f, void *context)
 
 		/* the nodes of an indexed directory look like a free entry : the leaves
 		   are read one after the other */
-		while(at + 12 <= 4088)
+		while(at + 16 <= 4088)
 		{
 			unsigned length = be16(b + at + 8);
 			unsigned l = b[at + 10];
 
-			if (length < 8 || at + length > 4088 || 12 + l > length)
+			/* an occupied entry has its name at 16 and a version */
+			if (length < 8 || at + length > 4088 ||
+					(l != 0 && (16 + l > length || be32(b + at + 12) == 0)))
 			{
 				return -1;
 			}
 
 			if (l != 0)
 			{
-				memcpy(name, b + at + 12, l);
+				memcpy(name, b + at + 16, l);
 				name[l] = '\0';
 
-				if (f(name, be64(b + at), context) != 0)
+				if (f(name, be64(b + at), be32(b + at + 12), context) != 0)
 				{
 					return 0;
 				}

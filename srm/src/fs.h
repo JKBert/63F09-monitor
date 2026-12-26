@@ -33,8 +33,10 @@ struct node
 	unsigned type;				/* FS_FILE, FS_DIR, FS_LINK */
 };
 
-/* non zero : stop */
-typedef int (*entry_fn)(const char *name, uint64_t id, void *context);
+/* version : of the file, the highest one is the file the name means ; 1 where
+   there is none.  non zero : stop */
+typedef int (*entry_fn)(const char *name, uint64_t id, uint32_t version,
+		void *context);
 /* non zero : stop */
 typedef int (*data_fn)(const uint8_t *data, unsigned n, void *context);
 

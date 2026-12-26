@@ -188,7 +188,7 @@ directory(uint64_t id, entry_fn f, void *context)
 				child |= DIRECTORY;
 			}
 
-			if (name[0] != '\0' && f(name, child, context) != 0)
+			if (name[0] != '\0' && f(name, child, 1, context) != 0)
 			{
 				return 0;
 			}

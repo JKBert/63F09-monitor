@@ -202,6 +202,8 @@ env_save(unsigned n)
 
 /* values of a variable which holds an address */
 #define ADDRESS     "a.b.c.d"
+/* and of a variable which holds a number of seconds */
+#define SECONDS     "0 to 600"
 
 
 struct variable
@@ -213,6 +215,7 @@ struct variable
 
 static const struct variable variables[] = {
 	{"auto_action", "wait|boot", "wait"},
+	{"boot_delay", SECONDS, "5"},
 	{"boot_file", 0, ""},
 	{"boot_osflags", 0, ""},
 	{"bootdef_dev", 0, ""},
@@ -272,6 +275,26 @@ allowed(const char *values, const char *v)
 	return 0;
 }
 
+/* a number of seconds, 0 to 600 ; else -1 */
+int
+parse_seconds(const char *v)
+{
+	unsigned n = 0;
+	unsigned i;
+
+	for(i = 0; v[i] != '\0'; i++)
+	{
+		if (i == 3 || v[i] < '0' || v[i] > '9')
+		{
+			return -1;
+		}
+
+		n = n * 10 + (unsigned) (v[i] - '0');
+	}
+
+	return i == 0 || n > 600 ? -1 : (int) n;
+}
+
 static int
 set_own(const struct variable *d, const char *value)
 {
@@ -299,6 +322,14 @@ set_own(const struct variable *d, const char *value)
 		else if (!host_valid(ip))
 		{
 			print("%s: not the address of a host\n", d->name);
+			return -1;
+		}
+	}
+	else if (value != 0 && d->values != 0 && strcmp(d->values, SECONDS) == 0)
+	{
+		if (parse_seconds(value) < 0)
+		{
+			print("%s: %s seconds\n", d->name, d->values);
 			return -1;
 		}
 	}

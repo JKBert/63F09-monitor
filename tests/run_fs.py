@@ -51,6 +51,12 @@ run(TOOLS + '/ods09tool', 'put', '-S', ods, sparse, '/boot/sparse')
 run(TOOLS + '/ods09tool', 'ln', '-s', ods, '/boot/deep', '/way')
 run(TOOLS + '/ods09tool', 'ln', '-s', ods, 'deep/text', '/boot/link')
 run(TOOLS + '/ods09tool', 'ln', '-s', ods, '/loop', '/loop')
+# 200 versions of a file, over several blocks of the directory
+run(TOOLS + '/ods09tool', 'mkdir', ods, '/ver')
+run(TOOLS + '/ods09tool', 'limit', ods, '300', '/ver')
+run(TOOLS + '/ods09tool', 'put', ods, data('one', b'version 1\n'), '/ver/file-with-many-versions')
+for i in range(2, 201):
+    run(TOOLS + '/ods09tool', 'put', '-n', ods, data('one', b'version %d\n' % i), '/ver/file-with-many-versions')
 for name in many:
     run(TOOLS + '/ods09tool', 'put', ods, kernel, '/many/' + name)
 
@@ -146,7 +152,7 @@ def names(out):
 
 # ------------------------------------------------------------------ ODS/09
 out = b.cmd('ls dka0.0')
-check('ods09 : the root', names(out) == SYSTEM + ['boot', 'loop', 'lost+found', 'many', 'way'] and 'way -> /boot/deep' in out, out)
+check('ods09 : the root', names(out) == SYSTEM + ['boot', 'loop', 'lost+found', 'many', 'ver', 'way'] and 'way -> /boot/deep' in out, out)
 out = b.cmd('ls dka0.0 /boot')
 check('ods09 : a directory', names(out) == ['deep', 'empty', 'link', 'sparse', 'vmunix'] and re.search(r'- +11  vmunix', out), out)
 out = b.cmd('cat dka0.0 /boot/vmunix')
@@ -172,6 +178,11 @@ check('ods09 : a loop of links', '/loop: not found' in b.cmd('ls dka0.0 /loop'))
 check('ods09 : not found', '/boot/nothing: not found' in b.cmd('cat dka0.0 /boot/nothing'))
 check('ods09 : names with their case', '/BOOT: not found' in b.cmd('ls dka0.0 /BOOT'))
 check('cat of a directory', '/boot: not a file' in b.cmd('cat dka0.0 /boot'))
+
+out = b.cmd('ls dka0.0 /ver', timeout=300)
+check('ods09 : one line by name, whatever the versions', names(out) == ['file-with-many-versions'], out[-400:])
+out = b.cmd('cat dka0.0 /ver/file-with-many-versions', timeout=300)
+check('ods09 : the latest version', 'version 200\n' in out, out)
 
 out = b.cmd('cat dka0.3 /frag', timeout=300)
 check('ods09 : a file with an extension header', re.search("extension +1", extensions) is not None
