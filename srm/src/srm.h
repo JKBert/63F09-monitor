@@ -61,6 +61,8 @@ int gfx_open(uint16_t video_width, uint16_t video_height, unsigned font);
 /* the screen as set */
 void gfx_describe(uint32_t *width, uint32_t *height, uint32_t *stride);
 void gfx_putc(char c);
+unsigned gfx_columns(void);
+unsigned console_width(void);	/* characters in a line */
 int screen_present(void);		/* an EDID is read */
 
 /* kbd.c : PS/2 keyboard of the SoC */

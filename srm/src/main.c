@@ -7,37 +7,85 @@
 
 const struct info *info;
 
+#define HELP_TEXT   39		/* the column of the descriptions, from 0 */
+
+/* text from column HELP_TEXT, cut between words at the width of the console ;
+   the last column stays free, the screen would go to the next line by itself */
 static void
-help(void)						/* in the alphabetical order of the commands */
+help_text(const char *text)
 {
-	print("boot [device] [-file path] [-flags f] load a kernel (and "
-			"its modules) and start it\n"
-			"cat [device] path                   show a text file\n"
-			"clear variable                      back to its preset value\n"
-			"continue                            go back to the system "
-			"which called halt\n"
-			"deposit [-b|-w|-l|-q] addr value    write memory\n"
-			"examine [-b|-w|-l|-q] addr [count]  read memory (hexadecimal)\n"
-			"flash [from-device] file            write the other NOR "
-			"with a console file\n"
-			"help                                this list\n"
-			"ls [device] [path]                  list a directory "
-			"(ODS/09, FAT)\n"
-			"monitor                             ROM monitor (cont comes "
-			"back)\n"
-			"restart                             cold restart\n"
-			"set console auto|graphics|acia0|acia1\n"
-			"set date yyyy-mm-dd hh:mm[:ss]\n"
-			"set keyboard us|uk|fr|be|de|ch|es|it\n"
-			"                                    layout of the keyboard\n"
-			"set variable value                  change a variable\n"
-			"show [variable]                     variables\n"
-			"show config|device|memory|date      machine, devices, "
-			"memory, date\n"
-			"boot ewa0|ewb0 [-file name]         load from the network "
-			"(DHCP, TFTP)\n"
-			"test link                           link to the companion\n"
-			"test mem quick|full [addr length]   memory test\n");
+	unsigned width = console_width() - 1;
+	unsigned column = HELP_TEXT;
+	const char *p;
+
+	while(*text != '\0')
+	{
+		for(p = text; *p != '\0' && *p != ' '; p++)
+		{
+		}
+
+		if (column > HELP_TEXT && column + 1 + (unsigned) (p - text) > width)
+		{
+			print("\n%-39s", "");
+			column = HELP_TEXT;
+		}
+		else if (column > HELP_TEXT)
+		{
+			print(" ");
+			column++;
+		}
+
+		for(; text < p; text++)
+		{
+			put_char(*text);
+			column++;
+		}
+
+		while(*text == ' ')
+		{
+			text++;
+		}
+	}
+
+	print("\n");
+}
+
+static void
+help(void)
+{
+	/* in the alphabetical order of the commands */
+	static const char *const lines[][2] =
+	{
+		{ "boot [device] [-file path] [-flags f]",
+				"load a kernel (and its modules) and start it" },
+		{ "boot ewa0|ewb0 [-file name]", "load from the network (DHCP, TFTP)" },
+		{ "cat [device] path", "show a text file" },
+		{ "clear variable", "back to its preset value" },
+		{ "continue", "go back to the system which called halt" },
+		{ "deposit [-b|-w|-l|-q] addr value", "write memory" },
+		{ "examine [-b|-w|-l|-q] addr [count]", "read memory (hexadecimal)" },
+		{ "flash [from-device] file",
+				"write the other NOR with a console file" },
+		{ "help", "this list" },
+		{ "ls [device] [path]", "list a directory (ODS/09, FAT)" },
+		{ "monitor", "ROM monitor (cont comes back)" },
+		{ "restart", "cold restart" },
+		{ "set console auto|graphics|acia0|acia1", "where the console is" },
+		{ "set date yyyy-mm-dd hh:mm[:ss]", "set the clock" },
+		{ "set keyboard us|uk|fr|be|de|ch|es|it", "layout of the keyboard" },
+		{ "set variable value", "change a variable" },
+		{ "show [variable]", "variables" },
+		{ "show config|device|memory|date", "machine, devices, memory, date" },
+		{ "test link", "link to the companion" },
+		{ "test mem quick|full [addr length]", "memory test" }
+	};
+	unsigned i;
+
+	for(i = 0; i < sizeof lines / sizeof lines[0]; i++)
+	{
+		print("%-39s", lines[i][0]);
+		help_text(lines[i][1]);
+	}
 }
 
 /* s is word, or its beginning (3 characters at least) */

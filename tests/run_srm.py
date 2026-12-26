@@ -107,6 +107,12 @@ out = b.cmd('show conf')
 check('show conf, abbreviated', 'ethaddr_soc' in out, out)
 out = b.cmd('help')
 check('help', 'show config|device|memory|date' in out, out)
+rows = [l.rstrip() for l in out.splitlines()]
+rows = rows[[l.startswith('boot ') for l in rows].index(True):[l.startswith('test mem') for l in rows].index(True) + 1]
+names = [l.split()[0] for l in rows if l[0] != ' ']
+check('help in alphabetical order', names == sorted(names), out)
+check('help in two aligned columns', all(len(l) > 39 and l[38] == ' ' and l[39] != ' ' and len(l) < 80 for l in rows), out)
+check('help cut at 80 columns, continued at column 40', any(l.startswith(' ' * 39) for l in rows), out)
 out = b.cmd('set date 2026-12-24 15:30:00')
 check('set date', re.search(r'2026-12-24 15:30:0\d Thu', out) is not None, out)
 out = b.cmd('show date')

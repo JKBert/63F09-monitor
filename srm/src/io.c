@@ -85,6 +85,14 @@ console_on_acia0(void)
 	return (console & ON_ACIA0) != 0;
 }
 
+/* The screen says its width ; that of a terminal on a serial line is not
+   known : 80. */
+unsigned
+console_width(void)
+{
+	return (console & ON_SCREEN) != 0 ? gfx_columns() : 80;
+}
+
 static void
 serial_put(char c)
 {

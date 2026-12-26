@@ -470,6 +470,12 @@ gfx_putc(char c)
 	cursor();
 }
 
+unsigned
+gfx_columns(void)
+{
+	return columns;
+}
+
 #define BORDER          32		/* about : above, left and right of the logo */
 /* columns of the longest line beside the logo, and one */
 #define BESIDE          36
