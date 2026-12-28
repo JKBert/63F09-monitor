@@ -70,7 +70,7 @@ wr(uint32_t a, uint32_t v)
 static void
 pcie_wr(unsigned r, uint32_t v)
 {
-	PCIE_REG(r) = swap(v);
+	PCIE_REG(r) = v;
 }
 
 static void
@@ -119,7 +119,7 @@ pcie_open(void)
 	uint32_t n;
 
 	/* a halted system keeps its own settings of the PCIe */
-	if (console_halted() || link_start() != 0 || swap(PCIE_REG(0)) != ID_63F70)
+	if (console_halted() || link_start() != 0 || PCIE_REG(0) != ID_63F70)
 	{
 		return -1;
 	}
@@ -127,7 +127,7 @@ pcie_open(void)
 	pcie_wr(2, 0);
 	pcie_wr(6, 1);				/* the link of the PCIe */
 
-	for(n = 0; (swap(PCIE_REG(1)) & 2) == 0; n++)
+	for(n = 0; (PCIE_REG(1) & 2) == 0; n++)
 	{
 		if (n == 200)
 		{

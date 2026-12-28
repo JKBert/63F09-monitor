@@ -28,12 +28,6 @@
 #define TIMEOUT         0x00400000UL
 #define CD_BLOCK        2048U
 
-static uint32_t
-swap(uint32_t v)
-{
-	return (v << 24) | ((v & 0xFF00) << 8) | ((v >> 8) & 0xFF00) | (v >> 24);
-}
-
 int
 link_up(void)
 {
@@ -228,13 +222,13 @@ work_area(void)
 static uint32_t
 sata_rd(unsigned p, unsigned r)
 {
-	return swap(SATA_REG(p, r));
+	return SATA_REG(p, r);
 }
 
 static void
 sata_wr(unsigned p, unsigned r, uint32_t v)
 {
-	SATA_REG(p, r) = swap(v);
+	SATA_REG(p, r) = v;
 }
 
 /* A command with its data at the DDR4 address ; 0 : done without error. */

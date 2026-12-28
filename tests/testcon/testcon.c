@@ -43,7 +43,7 @@ struct info
 #define LINK_STATUS     REG8(0xFFFE1020)        /* bit 0 ready, bit 1 link up */
 #define LINK_CTRL       REG8(0xFFFE1021)        /* bit 0 LINK_EN, bit 1 RST_n */
 
-#define GFX_REG(r)      REG32(0xE0008000 + 8 * (r))     /* slot 1, little-endian */
+#define GFX_REG(r)      REG32(0xE0008000 + 8 * (r))     /* slot 1, big-endian */
 #define FRAME           ((volatile uint8_t *) 0xD0000000)
 
 #define TWI_DATA        REG8(0xFFFEB000)
@@ -69,19 +69,14 @@ static uint8_t                  screen_cm;          /* width of the screen, 0 : 
 /* Above this density (pixels per centimetre, about 127 dpi) the characters are doubled. */
 #define DENSE           50
 
-static uint32_t swap(uint32_t v)
-{
-    return (v << 24) | ((v & 0xFF00) << 8) | ((v >> 8) & 0xFF00) | (v >> 24);
-}
-
 static void gfx_wr(unsigned r, uint32_t v)
 {
-    GFX_REG(r) = swap(v);
+    GFX_REG(r) = v;
 }
 
 static uint32_t gfx_rd(unsigned r)
 {
-    return swap(GFX_REG(r));
+    return GFX_REG(r);
 }
 
 /* Waits for the bits of mask of the link to be set ; 0 : they are. */

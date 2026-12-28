@@ -19,17 +19,11 @@
 #define IOM_OPEN		(1UL << 31)
 #define IOM_TIMEOUT		0x00100000UL
 
-static uint32_t
-swap(uint32_t v)
-{
-	return (v << 24) | ((v & 0xFF00) << 8) | ((v >> 8) & 0xFF00) | (v >> 24);
-}
-
 /* An older companion has no IOMMU : the slot reads as ones. */
 static int
 present(void)
 {
-	return link_up() && swap(IOM(0)) == IOM_ID;
+	return link_up() && IOM(0) == IOM_ID;
 }
 
 /* Close a window and wait : no new line passes afterwards. */
@@ -42,7 +36,7 @@ close_window(unsigned client, unsigned window)
 
 	for(n = 0; n < IOM_TIMEOUT; n++)
 	{
-		if ((swap(IOM(IOM_APPLIED)) & (1UL << (client - 1))) != 0)
+		if ((IOM(IOM_APPLIED) & (1UL << (client - 1))) != 0)
 		{
 			return;
 		}
@@ -66,8 +60,8 @@ iommu_open(unsigned client, unsigned window, uint32_t address, uint32_t bytes,
 
 	if (saved != 0)
 	{
-		saved->first = swap(IOM(r));
-		saved->last = swap(IOM_HIGH(r));
+		saved->first = IOM(r);
+		saved->last = IOM_HIGH(r);
 	}
 
 	close_window(client, window);
@@ -78,8 +72,8 @@ iommu_open(unsigned client, unsigned window, uint32_t address, uint32_t bytes,
 		return;
 	}
 
-	IOM(r) = swap(address >> 12);
-	IOM_HIGH(r) = swap(((address + bytes - 1) >> 12) | rights | IOM_OPEN);
+	IOM(r) = address >> 12;
+	IOM_HIGH(r) = ((address + bytes - 1) >> 12) | rights | IOM_OPEN;
 }
 
 /* Close the window ; saved, when not null, is put back. */
@@ -95,23 +89,23 @@ iommu_close(unsigned client, unsigned window, const struct iom_window *saved)
 	}
 
 	close_window(client, window);
-	status = swap(IOM(IOM_STATUS));
+	status = IOM(IOM_STATUS);
 
 	/* a refusal during a halt belongs to the system : it stays */
 	if ((status & 1) != 0 && !console_halted())
 	{
-		uint32_t first = swap(IOM(IOM_FIRST));
+		uint32_t first = IOM(IOM_FIRST);
 
 		print("iommu: DMA refused, client %u, address %08X\n",
 				(unsigned) ((first >> 24) & 0x0F),
 				(unsigned) ((first & 0x00FFFFFFUL) << 12));
-		IOM(IOM_STATUS) = swap(1);
+		IOM(IOM_STATUS) = 1;
 	}
 
 	if (saved != 0 && (saved->last & IOM_OPEN) != 0)
 	{
-		IOM(r) = swap(saved->first);
-		IOM_HIGH(r) = swap(saved->last);
+		IOM(r) = saved->first;
+		IOM_HIGH(r) = saved->last;
 	}
 }
 
@@ -135,5 +129,5 @@ iommu_close_all(void)
 		}
 	}
 
-	IOM(IOM_STATUS) = swap(1);
+	IOM(IOM_STATUS) = 1;
 }

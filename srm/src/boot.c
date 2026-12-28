@@ -427,13 +427,8 @@ information(struct boot_info *b, uint32_t kernel_end, const char *device,
 
 	for(i = 0; i < BOOT_SLOTS; i++)
 	{
-		/* little-endian */
-		uint32_t id = link_up() ? REG32(0xE0000000UL + 0x8000UL * i)
+		b->slot_id[i] = link_up() ? REG32(0xE0000000UL + 0x8000UL * i)
 				: 0xFFFFFFFFUL;
-
-		b->slot_id[i] =
-				(id << 24) | ((id & 0xFF00) << 8) | ((id >> 8) & 0xFF00) | (id
-				>> 24);
 	}
 
 	if (console_graphics())

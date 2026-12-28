@@ -135,8 +135,8 @@ check('the USB controller given back to the system',
       == ['00000015', '00000005', '01234000', '01235660']
       and int(found.get('usbcmd', '1'), 16) & 0x31 == 0, out[-900:])
 check('the system starts with the USB stopped', found.get('usbrun') == '00000000', out[-900:])
-check('its IOMMU window as before', found.get('iom') == '45230100'
-      and found.get('iomhigh') == '452301e0', out[-900:])
+check('its IOMMU window as before', found.get('iom') == '00012345'
+      and found.get('iomhigh') == 'e0012345', out[-900:])
 
 # the disks in a halted console (on the serial line) : the controller of the system is borrowed for them
 open(path('mram.bin'), 'wb').write(b'\xff' * 0x8000)
@@ -158,7 +158,7 @@ check('the controller given back after the disks',
       [found.get(k) for k in ('usbintr', 'usbseg', 'usbper', 'usbasync')]
       == ['00000015', '00000005', '01234000', '01235660'] and found.get('usbctrl') == '00000101', out[-900:])
 check('both IOMMU windows as before', (found.get('iom'), found.get('iomhigh'), found.get('iomdata'),
-      found.get('iomdatahigh')) == ('45230100', '452301e0', '78560000', '785600e0'), out[-900:])
+      found.get('iomdatahigh')) == ('00012345', 'e0012345', '00005678', 'e0005678'), out[-900:])
 b.stop()
 
 print('%d checks, %d failed' % (checks, bad))

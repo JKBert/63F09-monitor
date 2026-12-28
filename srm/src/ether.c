@@ -20,7 +20,7 @@
 #define ETH_TX_CMD      0x1E
 
 /* ------------------------------------------------------------------ 63F63
-   (companion, slot 3), 32-bit little endian */
+   (companion, slot 3), 32-bit registers */
 #define GETH_REG(r)     REG32(0xE0018000UL + 8 * (r))
 #define GETH_ID         0
 /* 0 TX_EN, 1 RX_EN, 4 BC_EN, 9:8 speed, 31 RESET */
@@ -57,21 +57,15 @@ static unsigned tx_at;
 static unsigned rx_at;
 
 static uint32_t
-swap(uint32_t v)
-{
-	return (v << 24) | ((v & 0xFF00) << 8) | ((v >> 8) & 0xFF00) | (v >> 24);
-}
-
-static uint32_t
 geth_rd(unsigned r)
 {
-	return swap(GETH_REG(r));
+	return GETH_REG(r);
 }
 
 static void
 geth_wr(unsigned r, uint32_t v)
 {
-	GETH_REG(r) = swap(v);
+	GETH_REG(r) = v;
 }
 
 /* A descriptor : address (8), length or size (2), status (2), flags or length

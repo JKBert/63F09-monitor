@@ -99,6 +99,6 @@ cmds = ['link on', 'wl 00400000 1234ABCD', 'rl 00400000', 'rl E0078000', 'rl E00
         'link on', 'rl 00400000', 'fin']
 out = run('x' + ''.join(c + '\r' for c in cmds), 'unknown command: fin', extra='set comp enable\n')
 got = re.findall(r'rl (?:00400000|E00780\w\w)\n([0-9A-F]{8})', out)
-check('alias : DDR4, registers, cut, back', got == ['1234ABCD', '0110F763', '01000000', 'FFFFFFFF', '1234ABCD'], out)
+check('alias : DDR4, registers, cut, back', got == ['1234ABCD', '63F71001', '00000001', 'FFFFFFFF', '1234ABCD'], out)
 print('%d checks, %d failed' % (checks, bad))
 sys.exit(1 if bad else 0)

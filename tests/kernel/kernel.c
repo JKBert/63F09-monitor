@@ -190,10 +190,10 @@ kmain(void)
 		USB(0x24) = 0x01234000UL;	/* PERIODICBASE */
 		USB(0x28) = 0x01235660UL;	/* ASYNCADDR */
 		USB(0x18) = 0x15;			/* USBINTR */
-		IOM_USB_2 = 0x45230100UL;	/* a window, little endian registers */
-		IOM_USB_2_HIGH = 0x452301E0UL;
-		IOM_USB_3 = 0x78560000UL;
-		IOM_USB_3_HIGH = 0x785600E0UL;
+		IOM_USB_2 = 0x00012345UL;	/* a window */
+		IOM_USB_2_HIGH = 0xE0012345UL;
+		IOM_USB_3 = 0x00005678UL;
+		IOM_USB_3_HIGH = 0xE0005678UL;
 	}
 
 	if (has((const char *) b->osflags, "halt"))

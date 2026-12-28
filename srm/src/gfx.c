@@ -8,7 +8,7 @@
 #include "video_modes.h"
 #include "logo.h"
 
-#define GFX_REG(r)      REG32(0xE0008000 + 8 * (r))	/* slot 1, little-endian */
+#define GFX_REG(r)      REG32(0xE0008000 + 8 * (r))	/* slot 1 */
 #define FRAME           ((volatile uint8_t *) 0xD0000000)
 
 #define TWI_DATA        REG8(0xFFFEB000)
@@ -39,22 +39,16 @@ static uint8_t screen_cm;		/* width of the screen, 0 : unknown */
    doubled. */
 #define DENSE           50
 
-static uint32_t
-swap(uint32_t v)
-{
-	return (v << 24) | ((v & 0xFF00) << 8) | ((v >> 8) & 0xFF00) | (v >> 24);
-}
-
 static void
 gfx_wr(unsigned r, uint32_t v)
 {
-	GFX_REG(r) = swap(v);
+	GFX_REG(r) = v;
 }
 
 static uint32_t
 gfx_rd(unsigned r)
 {
-	return swap(GFX_REG(r));
+	return GFX_REG(r);
 }
 
 /* Waits for the TWI to have nothing to do ; 0 : done and acknowledged. */
