@@ -192,6 +192,10 @@ void kbd_usage(uint8_t usage, uint8_t modifiers);
 void boot_command(int argc, char **argv);
 
 /* crt0.s */
+void reboot_entry(void);
+void rebooted_console(void);		/* called by reboot_entry (crt0.s) */
+void boot_save_request(void);		/* what was booted, for the reboot */
+void boot_again(const char *request);
 void halt_entry(void);			/* for the system which was booted : boot.h */
 void enter_kernel(uint32_t entry, const void *information, uint32_t magic)
 		__attribute__((noreturn));

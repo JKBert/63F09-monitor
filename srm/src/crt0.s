@@ -52,12 +52,17 @@ mon_monitor:                    ; the prompt of the monitor, returns after cont
         puls    u,pc
 
 ; The halt of a system booted by the console (boot.h) : JSR to here, on a stack of the system, MMU off, 32-bit mode, IRQ, FIRQ and
-; EIRQ masked, the other cores stopped.  The console prompts ; continue returns with every register as it was.  EIRQ stay masked.
+; EIRQ masked.  The console stops the other cores, prompts ; continue starts them again and returns with every register as it was.
+; EIRQ stay masked.
         .globl  halt_entry
 halt_entry:
         pshs    cc,a,b,e,f,dp,x,y,u
         orcc    #$50
         dii
+        lda     $FFFEA000       ; register 0 of the BAC : the cores which run
+        ldb     $FFFEA001       ; the bit of this core, the only one written : the others stop, before anything of the console is
+        stb     $FFFEA000       ; used (a write which names no core is refused)
+        sta     >halt_cores
         tfr     v,x
         pshs    x
         sto     >halt_o
@@ -70,13 +75,30 @@ halt_entry:
         ldo     >halt_o
         puls    x
         tfr     x,v
+        lda     >halt_cores     ; the other cores go on where they were
+        sta     $FFFEA000
         puls    cc,a,b,e,f,dp,x,y,u
         rts
 
         .section .bss
 halt_s: .space  4
 halt_o: .space  8
+halt_cores:
+        .space  1
         .text
+
+; The reboot asked by a system (boot.h) : same conditions as halt, it does not come back
+        .globl  reboot_entry
+reboot_entry:
+        orcc    #$50
+        dii
+        ldb     $FFFEA001
+        stb     $FFFEA000       ; the other cores stop
+        lds     #STACK
+        clra
+        tfr     a,dp
+        jsr     rebooted_console
+rb:     bra     rb
 
 ; void enter_kernel(uint32_t entry, const void *information, uint32_t magic) : every interrupt masked, X = information,
 ; Q = magic, and the kernel.  It does not come back.

@@ -59,14 +59,16 @@ secondary:
         stx     >second_x
         lda     #$5A
         sta     >second_ran
-sec1:   nop
+sec1:   inc     >second_count+3 ; it runs : the low byte of the counter moves
         bra     sec1
 
         .bss
         .globl  second_x
         .globl  second_ran
+        .globl  second_count
 second_x:   .space  4
 second_ran: .space  1
+second_count: .space 4
 halt_at:    .space  4
 got_q:      .space  4
 got_x:      .space  4

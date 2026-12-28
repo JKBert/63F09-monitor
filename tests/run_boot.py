@@ -91,12 +91,24 @@ def value(out, name):
 out = booted('', ['set bootdef_dev dka0', 'set boot_file /boot/kernel', 'set boot_osflags -s', 'boot'])
 check('a kernel alone starts', 'KERNEL' in out and 'END' in out, out)
 check('magic in Q and in the block', value(out, 'magic') == 0x63F09B00 and value(out, 'binfo') == 0x63F09B00
-      and value(out, 'version') == 2, out)
+      and value(out, 'version') == 4, out)
 check('IRQ and FIRQ masked', (value(out, 'cc') or 0) & 0x50 == 0x50, out)
 check('data and bss of the kernel', value(out, 'data') == 'data' and value(out, 'bss') == 0, out)
 check('the variables', value(out, 'osflags') == '-s' and value(out, 'device') == 'dka0'
       and value(out, 'file') == '/boot/kernel' and value(out, 'cmdline') == '' and value(out, 'modules') == 0, out)
 check('the machine', value(out, 'mhz') == 100 and value(out, 'cpus') == 2 and value(out, 'console') == 0, out)
+entries = [[int(x, 16) for x in m] for m in re.findall(r'^entry (\w{8}) (\w{8}) (\w{8}) (\w{8}) (\w{8})\s*$', out, re.M)]
+soc = [e for e in entries if e[1] >> 24 == 0]
+companion = [e for e in entries if e[1] >> 24 == 1]
+check('the table of the hardware', value(out, 'hwtmagic') == 0x48575431 and value(out, 'hwtcount') == len(entries)
+      and value(out, 'hwtsize') == 24 + 32 * len(entries) and value(out, 'hwt') + value(out, 'hwtsize') <= value(out, 'free'),
+      out)
+check('its blocks of the SoC, the ACIA0 marked as the console', len(soc) == 18
+      and [0x63F50001, 0x00000001, 0x0000000F, 0xFFFEE000, 0x01170000] in soc
+      and [0x63F50001, 0x00010000, 0x0000000F, 0xFFFEE004, 0x01160000] in soc, out)
+check('its slots of the companion', len(companion) >= 8
+      and any(e[0] >> 12 == 0x63F71 and e[1] == 0x010F0000 and e[2] == 0xE and e[3] == 0x78000 for e in companion)
+      and any(e[1] == 0x01090000 and e[4] == 0x02090000 for e in companion), out)
 check('the places', value(out, 'start') <= 0x01000000 < value(out, 'end') <= value(out, 'info') < value(out, 'free'), out)
 
 # another board, the same MRAM : the variables are there, and boot alone uses them
@@ -157,6 +169,26 @@ b.stop()
 b = Board(drives)
 b.console()
 check('continue without a system', 'no system is halted' in b.cmd('continue'))
+b.stop()
+
+# ------------------------------------------------------------------ halt with the second core at work : the console stops it
+b = Board(drives)
+b.console()
+out = b.cmd('boot dka0 /boot/kernel -flags smp,halt', timeout=300)
+at = value(out, 'countat') or 0
+seen = [re.findall(r':\s*([0-9A-Fa-f]{2})\b', b.cmd('examine -b %x' % at)) for _ in range(3)]
+check('halted : the second core is stopped', at != 0 and seen[0] != [] and seen[0] == seen[1] == seen[2], str(seen))
+out = b.cmd('continue', timeout=120)
+check('continue : the second core goes on', value(out, 'moves') == 1, out)
+b.stop()
+
+# ------------------------------------------------------------------ reboot asked by the system
+b = Board(drives)
+b.console()
+out = b.cmd('boot dka0 /boot/kernel -flags reboot', what=b'REBOOT\r\n', timeout=300)
+ok = b.expect(b'reboot asked by the system', 120) and b.expect(b'REBOOT\r\n', 300)
+log = b.log.decode('latin-1')
+check('reboot : the same system is booted again', ok and log.count('KERNEL') >= 2 and 'NOT REBOOTED' not in log, log[-800:])
 b.stop()
 
 # ------------------------------------------------------------------ with the memory known (SPD), from the screen variables

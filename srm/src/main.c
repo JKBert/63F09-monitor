@@ -438,13 +438,60 @@ halted_console(void)
 	console_continue();
 }
 
+/* called by reboot_entry (crt0.s), on the stack of the console : what was booted is noted, the SoC is reset, and the
+   console which starts again boots it */
+void
+rebooted_console(void)
+{
+	console_halt();
+	print("\nreboot asked by the system\n");
+	boot_save_request();
+	restart(0, 0);
+}
+
+/* the start after a reboot.  The variable is cleared first : a boot which fails does not come back for ever */
+static int
+reboot_pending(void)
+{
+	static char value[200];
+	const char *v = get_variable("reboot_request");
+	size_t l = strlen(v);
+
+	if (l == 0)
+	{
+		return 0;
+	}
+
+	if (l >= sizeof value)
+	{
+		l = 0;
+	}
+
+	memcpy(value, v, l);
+	value[l] = '\0';
+	(void) set_variable("reboot_request", 0);
+
+	if (interrupted())
+	{
+		print("stopped\n");
+		return 1;
+	}
+
+	boot_again(value);
+	return 1;
+}
+
 int
 main(const struct info *block)
 {
 	info = block;
 	console_select();
 	banner();
-	auto_boot();
+
+	if (!reboot_pending())
+	{
+		auto_boot();
+	}
 
 	command_loop();				/* it returns only for a halted system */
 

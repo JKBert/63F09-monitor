@@ -227,6 +227,8 @@ static const struct variable variables[] = {
 	{"net_mask", ADDRESS, ""},
 	{"net_mode", "dhcp|static", "dhcp"},
 	{"net_server", ADDRESS, ""},
+	/* written by the console for a reboot, read and cleared at its start */
+	{"reboot_request", 0, ""},
 };
 
 #define NVARIABLES  (sizeof variables / sizeof variables[0])

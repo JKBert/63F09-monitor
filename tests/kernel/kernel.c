@@ -68,6 +68,7 @@ string(const char *name, uint32_t s)
 
 uint32_t call_halt(uint32_t address);
 void secondary(void);
+extern uint32_t second_count;
 extern volatile uint32_t second_x;
 extern volatile uint8_t second_ran;
 
@@ -91,6 +92,24 @@ has(const char *s, const char *word)
 	return 0;
 }
 
+/* 1 : the second core is at work */
+static uint32_t
+second_moves(void)
+{
+	uint8_t before = *((volatile uint8_t *) &second_count + 3);
+	uint32_t n;
+
+	for(n = 0; n < 2000UL; n++)
+	{
+		if (*((volatile uint8_t *) &second_count + 3) != before)
+		{
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
 /* the second core, by what the HWRPB says */
 static void
 start_core(const struct boot_info *b)
@@ -105,7 +124,11 @@ start_core(const struct boot_info *b)
 	{
 	}
 
-	*(volatile uint8_t *) 0xFFFEA000UL = 0x01;
+	if (!has((const char *) b->osflags, "halt"))	/* else it goes on : the halt of the console has to stop it */
+	{
+		*(volatile uint8_t *) 0xFFFEA000UL = 0x01;
+	}
+	line("countat", (uint32_t) &second_count + 3);
 	line("core1", second_ran);
 	line("core1x", second_x == (uint32_t) secondary);
 }
@@ -176,6 +199,34 @@ kmain(void)
 	line("stride", b->screen_stride);
 	line("nor", b->nor_console);
 	line("mramvar", b->mram_variables);
+	line("hwt", b->version >= 4 ? b->hwtable : 0);
+	line("hwtsize", b->version >= 4 ? b->hwtable_size : 0);
+
+	if (b->version >= 4 && b->hwtable != 0)
+	{
+		const uint32_t *t = (const uint32_t *) b->hwtable;
+
+		line("hwtmagic", t[0]);
+		line("hwtcount", t[2]);
+
+		/* identifier, bus and instance, flags, address, interrupt */
+		for(i = 0; i < t[2] && i < 128; i++)
+		{
+			const uint32_t *e = t + 6 + 8 * i;
+
+			text("entry ");
+			hex(e[0]);
+			text(" ");
+			hex(e[1]);
+			text(" ");
+			hex(e[2]);
+			text(" ");
+			hex(e[3]);
+			text(" ");
+			hex(e[5]);
+			text("\r\n");
+		}
+	}
 
 	if (has((const char *) b->osflags, "smp"))
 	{
@@ -196,9 +247,17 @@ kmain(void)
 		IOM_USB_3_HIGH = 0xE0005678UL;
 	}
 
+	if (has((const char *) b->osflags, "reboot") && b->version >= 3)
+	{
+		text("REBOOT\r\n");
+		call_halt(b->reboot);	/* does not come back */
+		text("NOT REBOOTED\r\n");
+	}
+
 	if (has((const char *) b->osflags, "halt"))
 	{
 		line("lost", call_halt(b->halt));
+		line("moves", second_moves());
 		line("lost2", call_halt(b->halt));	/* a second time */
 		text("RESUMED\r\n");
 	}

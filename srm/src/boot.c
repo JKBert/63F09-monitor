@@ -7,6 +7,7 @@
    Copyright (C) 2026 Dr. BERTRAND Joel, Claude */
 #include "net.h"
 #include "boot.h"
+#include "hwtable.h"
 
 #define BAC(n)          REG8(0xFFFEA000 + (n))
 
@@ -363,6 +364,40 @@ put_string(struct strings *to, const char *s)
 	return (uint32_t) at;
 }
 
+/* the table of the blocks of the SoC : in the ROM of the monitor, its address
+   at $FFFFFFB8 (an older monitor has something else there : the table is then
+   refused) */
+#define ROM_BASE    0xFFFF0000UL
+#define ROM_HWTABLE 0xFFFFFFB8UL
+#define TYPE_ACIA   0x63F50UL
+
+/* after the strings of the block, on a multiple of 4 */
+static void
+hardware(struct boot_info *b, struct strings *s)
+{
+	uint32_t rom = REG32(ROM_HWTABLE);
+	uint8_t *at = (uint8_t *) (((uint32_t) s->at + 3) & ~3UL);
+	size_t skip = (size_t) (at - (uint8_t *) s->at);
+	size_t size;
+
+	if (s->full || rom < ROM_BASE || rom >= ROM_HWTABLE || skip > s->left)
+	{
+		return;
+	}
+
+	size = hwt_build((const uint8_t *) rom, ROM_HWTABLE - rom, b->slot_id,
+			b->console == BOOT_SCREEN ? 0 : TYPE_ACIA,
+			b->console == BOOT_ACIA1 ? 1 : 0, at, s->left - skip);
+
+	if (size != 0)
+	{
+		b->hwtable = (uint32_t) at;
+		b->hwtable_size = (uint32_t) size;
+		s->at = (char *) at + size;
+		s->left -= skip + size;
+	}
+}
+
 /* 0 : the strings do not fit in the block */
 static int
 information(struct boot_info *b, uint32_t kernel_end, const char *device,
@@ -419,6 +454,7 @@ information(struct boot_info *b, uint32_t kernel_end, const char *device,
 	b->flags |= (screen_present() ? BOOT_HAS_SCREEN : 0)
 			| (kbd_present() ? BOOT_HAS_KEYBOARD : 0);
 	b->halt = (uint32_t) halt_entry;
+	b->reboot = (uint32_t) reboot_entry;
 	b->smp_start = info->version >= 3 ? 0xFFFCF3D4UL : 0;
 	b->reserved[0].start = 0xFFFC0000UL;
 	b->reserved[0].size = 0x10000UL;
@@ -442,9 +478,105 @@ information(struct boot_info *b, uint32_t kernel_end, const char *device,
 	b->mram_variables = 0x0200;
 	board_mac(0, b->mac_soc);
 	board_mac(1, b->mac_cmp);
+	hardware(b, &s);
 	b->size = (uint32_t) (s.at - (char *) b);
 	b->free_from = ((uint32_t) s.at + PAGE - 1) & ~(PAGE - 1);
 	return !s.full;
+}
+
+/* ------------------------------------------------------------------ reboot */
+#define REQUEST		200
+
+/* device, file and flags of the system started, separated by tabs ; empty : too long to be kept */
+static char request[REQUEST];
+
+static int
+request_append(size_t *at, const char *s)
+{
+	size_t l = strlen(s);
+
+	if (l >= REQUEST - *at - 1)
+	{
+		return 0;
+	}
+
+	memcpy(request + *at, s, l);
+	*at += l;
+	request[*at] = '\0';
+	return 1;
+}
+
+static void
+request_keep(const char *device, const char *file, const char *flags)
+{
+	size_t at = 0;
+
+	request[0] = '\0';
+
+	if (!request_append(&at, device) || !request_append(&at, "\t") ||
+			!request_append(&at, file) || !request_append(&at, "\t") ||
+			!request_append(&at, flags))
+	{
+		request[0] = '\0';
+	}
+}
+
+void
+boot_save_request(void)
+{
+	if (request[0] == '\0' || set_variable("reboot_request", request) != 0)
+	{
+		print("reboot: what was booted cannot be kept\n");
+	}
+}
+
+/* request : the variable reboot_request */
+void
+boot_again(const char *value)
+{
+	static char copy[REQUEST];
+	static char words[][8] = { "boot", "-file", "-flags" };
+	char *argv[6];
+	char *file;
+	char *flags;
+	int argc;
+	size_t l = strlen(value);
+
+	if (l >= sizeof copy)
+	{
+		print("reboot: reboot_request is too long\n");
+		return;
+	}
+
+	memcpy(copy, value, l + 1);
+	file = strchr(copy, '\t');
+	flags = file != 0 ? strchr(file + 1, '\t') : 0;
+
+	if (flags == 0)
+	{
+		print("reboot: reboot_request is not understood\n");
+		return;
+	}
+
+	*file++ = '\0';
+	*flags++ = '\0';
+	argv[0] = words[0];
+	argv[1] = copy;
+	argc = 2;
+
+	if (file[0] != '\0')
+	{
+		argv[argc++] = words[1];
+		argv[argc++] = file;
+	}
+
+	if (flags[0] != '\0')
+	{
+		argv[argc++] = words[2];
+		argv[argc++] = flags;
+	}
+
+	boot_command(argc, argv);
 }
 
 /* ------------------------------------------------------------------ boot */
@@ -717,6 +849,7 @@ boot_command(int argc, char **argv)
 	net_close();
 	usb_close();
 	iommu_close_all();
+	request_keep(device, file != 0 ? file : "", flags);
 	print("starting\n");
 	enter_kernel(entry, (const void *) at, BOOT_MAGIC);
 }

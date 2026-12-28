@@ -31,10 +31,16 @@ build/testcon_%.img: build/crt0.o build/testcon.o tests/testcon/console.ld tools
 	$(OC) -O binary build/testcon_$*.elf build/testcon_$*.bin
 	python3 tools/mkconsole.py -a $(BASE) -l "test console" build/testcon_$*.bin $@
 
-build/monitor.elf: src/monitor.s src/nor.s src/xfer.s src/settings.s src/cp.s src/spd.s
+# the table of the hardware, at the address which $FFFFFFB8 gives
+build/hwtable.o: tools/mkhwtable.py
+	mkdir -p build
+	python3 tools/mkhwtable.py build/hwtable.s
+	$(AS) -m63f09 build/hwtable.s -o $@
+
+build/monitor.elf: src/monitor.s src/nor.s src/xfer.s src/settings.s src/cp.s src/spd.s build/hwtable.o
 	mkdir -p build
 	$(AS) -m63f09 -I src $< -o build/monitor.o
-	$(LD) -m m6809soc -n -Map build/monitor.map build/monitor.o -o $@
+	$(LD) -m m6809soc -n -Map build/monitor.map --section-start=.hwptr=0xFFFFFFB8 build/monitor.o build/hwtable.o -o $@
 
 test: all
 	python3 tests/run_monitor.py
@@ -43,6 +49,7 @@ test: all
 	python3 tests/run_settings.py
 	python3 tests/run_cp.py
 	python3 tests/run_spd.py
+	python3 tests/run_hwtable.py
 	python3 tests/run_video.py
 	python3 tests/run_return.py
 	python3 tests/run_srm.py

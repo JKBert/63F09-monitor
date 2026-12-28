@@ -12,7 +12,7 @@
 #include <stdint.h>
 
 #define BOOT_MAGIC          0x63F09B00UL
-#define BOOT_VERSION        2
+#define BOOT_VERSION        4
 
 #define BOOT_FPU_SHARED     0x01	/* flags */
 #define BOOT_COMPANION      0x02	/* the link to the companion is up */
@@ -45,9 +45,10 @@ struct boot_region
 /* The HWRPB of this machine.
 
    halt : JSR to this address gives the machine to the console, which prompts ;
-   "continue" returns after the JSR with every register as it was. Before : MMU
-   off, 32-bit mode as received, supervisor, a stack, IRQ, FIRQ and EIRQ masked,
-   the other cores stopped, no transfer of the disks in progress (the USB ones
+   "continue" returns after the JSR with every register as it was. The console
+   stops the other cores itself (register 0 of the BAC) and starts them again
+   on "continue". Before : MMU off, 32-bit mode as received, supervisor, a
+   stack, IRQ, FIRQ and EIRQ masked, no transfer of the disks in progress (the USB ones
    included : no command of the bulk only transport without its status).  After :
    EIRQ are still masked, and the system sets again the devices it uses (ACIA0,
    screen, keyboard, disks) : the console has used them.  On every USB disk it
@@ -106,6 +107,14 @@ struct boot_info
 	uint32_t nor_console;
 	/* address of the variables in the MRAM ("CNS1") */
 	uint32_t mram_variables;
+	/* version 3. JSR or JMP to this address boots the same system again :
+	   same device, file and flags. Same conditions as halt, it does not come
+	   back. The SoC is reset, so that every core starts again from nothing. */
+	uint32_t reboot;
+	/* version 4. The table of the hardware (hwtable.h, SPEC_HWTABLE.md), in
+	   this block ; 0, 0 : none.  The system copies it and checks it. */
+	uint32_t hwtable;
+	uint32_t hwtable_size;
 };
 
 #endif
