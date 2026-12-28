@@ -56,6 +56,12 @@ for name, content in (('/boot/kernel', open(kernel, 'rb').read()), ('/boot/initr
                       ('/boot/a.txt', b'just a text, long enough to be taken for a header of an ELF file\n')):
     run(TOOLS + '/ods09tool', 'put', ods, data('one', content), name)
 
+# the longest list : 16 modules with their arguments, close to the 4095 bytes of the text
+long_args = ['%02d-' % i + 'x' * 220 for i in range(16)]
+full = 'kernel /boot/kernel\n' + ''.join('module /boot/a.txt %s\n' % a for a in long_args)
+assert 3800 < len(full) <= 4095
+run(TOOLS + '/ods09tool', 'put', ods, data('one', full.encode()), '/boot/full')
+
 fat = data('fat.img', b'')
 os.truncate(fat, 16 << 20)
 run('/sbin/mkfs.fat', '-F', '16', '-s', '4', fat)
@@ -116,6 +122,11 @@ if len(mods) == 2:
           and mods[1][3] == '/boot/a server -x 2', out)
     check('aligned, after the kernel', int(mods[0][0], 16) >= value(out, 'end') and int(mods[0][0], 16) % 4096 == 0
           and int(mods[1][0], 16) % 4096 == 0 and value(out, 'info') >= int(mods[1][0], 16) + len(server), out)
+
+out = booted('', ['boot dka0 /boot/full'])
+got = re.findall(r'^args=\[(.*)\]$', out, re.M)
+check('the longest list : every argument of the 16 modules', value(out, 'modules') == 16
+      and got == ['/boot/a.txt ' + a for a in long_args], out[-600:])
 
 # ------------------------------------------------------------------ the HWRPB, the second core
 out = booted('', ['boot dka0 /boot/multiboot -flags smp'])

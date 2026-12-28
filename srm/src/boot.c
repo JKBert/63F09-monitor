@@ -17,6 +17,8 @@
 #define MODULES         16
 #define SEGMENTS        16
 #define PAGE            4096UL
+/* the information block with its table and its strings, at most */
+#define INFO_SIZE       (2 * PAGE)
 #define EM_M6809        0xF509
 
 struct item
@@ -332,22 +334,47 @@ read_config(char *text)
 
 /* ------------------------------------------------------------------ the
    information block */
-static uint32_t
-put_string(char **to, const char *s)
+/* the strings of the information block : where the next one goes, and how many
+   bytes are left there */
+struct strings
 {
-	char *at = *to;
+	char *at;
+	size_t left;
+	int full;
+};
 
-	strcpy(at, s);
-	*to = at + strlen(s) + 1;
+/* a copy of s with its final zero ; 0 when the block has no room for it */
+static uint32_t
+put_string(struct strings *to, const char *s)
+{
+	size_t length = strlen(s);
+	char *at = to->at;
+
+	if (to->full || length >= to->left)
+	{
+		to->full = 1;
+		return 0;
+	}
+
+	memcpy(at, s, length);
+	at[length] = '\0';
+	to->at = at + length + 1;
+	to->left -= length + 1;
 	return (uint32_t) at;
 }
 
-static void
+/* 0 : the strings do not fit in the block */
+static int
 information(struct boot_info *b, uint32_t kernel_end, const char *device,
 		const char *file, const char *osflags)
 {
 	struct boot_module *m = (struct boot_module *) (b + 1);
-	char *s = (char *) (m + modules);
+	struct strings s =
+	{
+		(char *) (m + modules),
+		INFO_SIZE - sizeof *b - modules * sizeof *m,
+		0
+	};
 	char serial[17];
 	unsigned i;
 	unsigned cpus = BAC(29) >> 4;
@@ -381,9 +408,10 @@ information(struct boot_info *b, uint32_t kernel_end, const char *device,
 		m[i].cmdline = put_string(&s, module[i].path);
 		m[i].reserved = 0;
 
-		if (module[i].args[0] != '\0')
+		if (module[i].args[0] != '\0' && !s.full)
 		{
-			s[-1] = ' ';
+			/* over the zero of the path */
+			s.at[-1] = ' ';
 			(void) put_string(&s, module[i].args);
 		}
 	}
@@ -419,8 +447,9 @@ information(struct boot_info *b, uint32_t kernel_end, const char *device,
 	b->mram_variables = 0x0200;
 	board_mac(0, b->mac_soc);
 	board_mac(1, b->mac_cmp);
-	b->size = (uint32_t) (s - (char *) b);
-	b->free_from = ((uint32_t) s + PAGE - 1) & ~(PAGE - 1);
+	b->size = (uint32_t) (s.at - (char *) b);
+	b->free_from = ((uint32_t) s.at + PAGE - 1) & ~(PAGE - 1);
+	return !s.full;
 }
 
 /* ------------------------------------------------------------------ boot */
@@ -627,7 +656,7 @@ boot_command(int argc, char **argv)
 		}
 		else
 		{
-			size = 2 * PAGE;	/* the information block, at most */
+			size = INFO_SIZE;
 		}
 
 		if (!usable(at, size) && at < work_area() + WORK_SIZE &&
@@ -682,7 +711,12 @@ boot_command(int argc, char **argv)
 		}
 	}
 
-	information((struct boot_info *) at, kernel_end, device, file, flags);
+	if (!information((struct boot_info *) at, kernel_end, device, file, flags))
+	{
+		print("boot: the names and arguments are too long\n");
+		return;
+	}
+
 	/* last : no DMA behind the back of the system (information() looks for
 	   the keyboard, which starts the USB) */
 	net_close();
