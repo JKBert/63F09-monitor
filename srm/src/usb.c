@@ -473,16 +473,36 @@ scsi(struct disk_device *k, const uint8_t *cdb, unsigned cdb_length,
 	return (s[12] == 0 && (s[8] | s[9] | s[10] | s[11]) == 0) ? 0 : 1;
 }
 
+/* the n bytes at p, the high one first */
+static uint64_t
+be(const volatile uint8_t *p, unsigned n)
+{
+	uint64_t v = 0;
+	unsigned i;
+
+	for(i = 0; i < n; i++)
+	{
+		v = (v << 8) | p[i];
+	}
+
+	return v;
+}
+
 /* The disk of the port ; 0 : ready, *sectors of 512 bytes */
 int
 usb_disk_open(unsigned port, uint64_t *sectors)
 {
 	static const uint8_t ready[6] = { 0 };
 	static const uint8_t capacity[10] = { 0x25 };
+	/* SERVICE ACTION IN (16), READ CAPACITY, 32 bytes */
+	static const uint8_t capacity16[16] =
+	{
+		0x9E, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0
+	};
 	const volatile uint8_t *p = (const volatile uint8_t *) DATA;
 	struct disk_device *k;
 	unsigned tries;
-	uint32_t last;
+	uint64_t last;
 	uint32_t size;
 	int r = 1;
 
@@ -514,10 +534,25 @@ usb_disk_open(unsigned port, uint64_t *sectors)
 		return -1;
 	}
 
-	last = ((uint32_t) p[0] << 24) | ((uint32_t) p[1] << 16)
-			| ((uint32_t) p[2] << 8) | p[3];
-	size = ((uint32_t) p[4] << 24) | ((uint32_t) p[5] << 16)
-			| ((uint32_t) p[6] << 8) | p[7];
+	last = be(p, 4);
+	size = (uint32_t) be(p + 4, 4);
+
+	/* too large for READ CAPACITY (10) : READ CAPACITY (16) says it */
+	if (last == 0xFFFFFFFFUL)
+	{
+		if ((r = scsi(k, capacity16, 16, DATA, 32)) != 0)
+		{
+			if (r < 0)
+			{
+				broken(k);
+			}
+
+			return -1;
+		}
+
+		last = be(p, 8);
+		size = (uint32_t) be(p + 8, 4);
+	}
 
 	if (size != 512)
 	{
@@ -525,7 +560,13 @@ usb_disk_open(unsigned port, uint64_t *sectors)
 		return -1;
 	}
 
-	*sectors = (uint64_t) last + 1;
+	/* so that no size nor address in bytes overflows */
+	if (last >= (uint64_t) 1 << 48)
+	{
+		return -1;
+	}
+
+	*sectors = last + 1;
 	return 0;
 }
 
@@ -557,9 +598,10 @@ usb_disk_name(unsigned port, char *name)
 	return 0;
 }
 
-/* READ (10) ; 0 : done */
+/* READ (10), which every disk knows, else READ (16) beyond its 32 bits ;
+   0 : done */
 int
-usb_disk_read(unsigned port, uint32_t lba, uint32_t count, uint32_t address)
+usb_disk_read(unsigned port, uint64_t lba, uint32_t count, uint32_t address)
 {
 	if (usb_start() != 0 || port >= DISKS || disks[port].in == 0)
 	{
@@ -569,15 +611,37 @@ usb_disk_read(unsigned port, uint32_t lba, uint32_t count, uint32_t address)
 	while(count > 0)
 	{
 		uint32_t n = (count > PIECE / 512) ? PIECE / 512 : count;
-		uint8_t cdb[10] = { 0x28 };
+		uint8_t cdb[16] = { 0 };
+		unsigned length;
+		unsigned i;
 		int r;
 
-		cdb[2] = (uint8_t) (lba >> 24);
-		cdb[3] = (uint8_t) (lba >> 16);
-		cdb[4] = (uint8_t) (lba >> 8);
-		cdb[5] = (uint8_t) lba;
-		cdb[8] = (uint8_t) n;
-		r = scsi(&disks[port], cdb, 10, address, n * 512);
+		if (((lba + n - 1) >> 32) == 0)
+		{
+			cdb[0] = 0x28;
+			length = 10;
+
+			for(i = 0; i < 4; i++)
+			{
+				cdb[2 + i] = (uint8_t) (lba >> (24 - 8 * i));
+			}
+
+			cdb[8] = (uint8_t) n;
+		}
+		else
+		{
+			cdb[0] = 0x88;
+			length = 16;
+
+			for(i = 0; i < 8; i++)
+			{
+				cdb[2 + i] = (uint8_t) (lba >> (56 - 8 * i));
+			}
+
+			cdb[13] = (uint8_t) n;
+		}
+
+		r = scsi(&disks[port], cdb, length, address, n * 512);
 
 		if (r != 0)
 		{

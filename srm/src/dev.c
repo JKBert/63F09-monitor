@@ -415,10 +415,9 @@ identify(const struct disk *d)
 static int
 raw_read(const struct disk *d, uint64_t lba, uint32_t count, uint32_t address)
 {
-	if (d->bus == BUS_USB)		/* READ (10) : 32 bits */
+	if (d->bus == BUS_USB)
 	{
-		return (lba >> 32) != 0 ? -1
-				: usb_disk_read(d->port, (uint32_t) lba, count, address);
+		return usb_disk_read(d->port, lba, count, address);
 	}
 
 	return d->bus == BUS_AHCI ? ahci_read(d->port, lba, count, address)
@@ -444,7 +443,7 @@ crc_add(uint32_t crc, uint8_t c)
 
 struct gpt
 {
-	uint32_t lba;			/* first sector of the entries */
+	uint64_t lba;			/* first sector of the entries */
 	uint32_t count;
 	uint32_t bytes;			/* of one entry */
 };
@@ -483,7 +482,7 @@ gpt_check(const struct disk *d, uint64_t at, struct gpt *g)
 		crc = crc_add(crc, (i >= 16 && i < 20) ? 0 : b[i]);
 	}
 
-	g->lba = le32(b + 72);
+	g->lba = le32(b + 72) | ((uint64_t) le32(b + 76) << 32);
 	g->count = le32(b + 80);
 	g->bytes = le32(b + 84);
 	entries = le32(b + 88);
@@ -491,14 +490,16 @@ gpt_check(const struct disk *d, uint64_t at, struct gpt *g)
 	if (le32(b + 16) != ~crc
 			|| (le32(b + 24) | ((uint64_t) le32(b + 28) << 32)) != at
 			|| g->bytes < 128 || g->bytes > 512 || (512 % g->bytes) != 0
-			|| le32(b + 76) != 0 || g->count > 128)
+			|| g->count > 128)
 	{
 		return -1;
 	}
 
 	sectors = (g->count * g->bytes + 511) / 512;
 
-	if (at != 1 && (g->lba >= at || sectors > at - g->lba))
+	/* the entries are on the disk ; those of a backup stand before it */
+	if (g->lba >= d->sectors || sectors > d->sectors - g->lba
+			|| (at != 1 && (g->lba >= at || sectors > at - g->lba)))
 	{
 		return -1;
 	}
@@ -508,7 +509,7 @@ gpt_check(const struct disk *d, uint64_t at, struct gpt *g)
 
 	for(i = 0, k = 0; k < sectors; k++)
 	{
-		if (raw_read(d, (uint64_t) g->lba + k, 1, BUFFER) != 0)
+		if (raw_read(d, g->lba + k, 1, BUFFER) != 0)
 		{
 			return -1;
 		}
@@ -537,7 +538,7 @@ partition_scan(const struct disk *d, partition_fn found, void *context)
 	uint32_t size[4];
 	uint32_t count;
 	uint32_t bytes;
-	uint32_t lba;
+	uint64_t lba;
 	struct gpt g;
 	uint8_t type[4];
 	unsigned i;
@@ -608,8 +609,9 @@ partition_scan(const struct disk *d, partition_fn found, void *context)
 				uint64_t from = le32(e + 32) | ((uint64_t) le32(e + 36) << 32);
 				uint64_t to = le32(e + 40) | ((uint64_t) le32(e + 44) << 32);
 
-				/* found() may use BUFFER : none does */
-				if (found(i, from, to - from + 1, 0, context) != 0)
+				/* a partition is on the disk ; found() may use BUFFER :
+				   none does */
+				if (from <= to && to < d->sectors && found(i, from, to - from + 1, 0, context) != 0)
 				{
 					return 0;
 				}

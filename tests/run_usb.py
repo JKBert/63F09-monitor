@@ -161,5 +161,47 @@ check('both IOMMU windows as before', (found.get('iom'), found.get('iomhigh'), f
       found.get('iomdatahigh')) == ('00012345', 'e0012345', '00005678', 'e0005678'), out[-900:])
 b.stop()
 
+# a disk of 3 TB, sparse : a partition beyond 2^32 sectors, a wrong primary GPT, so that the backup at the end is used
+# (READ CAPACITY and READ (16) on the USB) ; a second entry which leaves the disk must not be a partition
+SECTORS = 3 << 31
+FAR = (1 << 32) + 2048
+
+
+def backup_header():
+    entries = bytearray(32 * 512)
+    for i, (first, last) in enumerate([(FAR, FAR + len(fat) // 512 - 1), (FAR, SECTORS)]):
+        entries[128 * i] = 1
+        entries[128 * i + 32:128 * i + 48] = first.to_bytes(8, 'little') + last.to_bytes(8, 'little')
+    h = bytearray(92)
+    h[0:8] = b'EFI PART'
+    struct.pack_into('<II', h, 8, 0x10000, 92)
+    struct.pack_into('<Q', h, 24, SECTORS - 1)
+    struct.pack_into('<QIII', h, 72, SECTORS - 33, 128, 128, zlib.crc32(entries))
+    struct.pack_into('<I', h, 16, zlib.crc32(h))
+    return entries, h
+
+
+mbr = bytearray(512)
+mbr[446 + 4] = 0xEE
+struct.pack_into('<II', mbr, 446 + 8, 1, 0xFFFFFFFF)
+mbr[510:512] = b'\x55\xaa'
+entries, header = backup_header()
+with open(path('big.img'), 'wb') as f:
+    f.truncate(SECTORS * 512)
+    for sector, data in ((0, mbr), (1, b'EFI PART, broken'), (FAR, fat), (SECTORS - 33, entries), (SECTORS - 1, header)):
+        f.seek(sector * 512)
+        f.write(data)
+for name, attach in (('dku3', 'attach usb1'), ('dka0', 'attach sata0')):
+    open(path('mram.bin'), 'wb').write(b'\xff' * 0x8000)
+    b = Board('%s %s\n' % (attach, path('big.img')))
+    b.console()
+    out = b.cmd('show device')
+    check(name + ' of 3 TB : its partition, from the backup GPT',
+          re.search(name + r'\.0 +32 MB', out) and 'wrong GPT' in out, out)
+    check(name + ' : an entry which leaves the disk is no partition', name + '.1' not in out, out)
+    out = b.cmd('cat %s.0 /note.txt' % name)
+    check(name + ' : a file beyond 2 TB', 'under the PCIe' in out, out)
+    b.stop()
+
 print('%d checks, %d failed' % (checks, bad))
 sys.exit(1 if bad else 0)

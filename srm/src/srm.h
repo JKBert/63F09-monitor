@@ -182,7 +182,7 @@ int usb_keyboard(void);			/* 1 : there is one */
 void usb_keyboard_poll(void);
 int usb_disk_open(unsigned port, uint64_t *sectors);
 int usb_disk_name(unsigned port, char *name);	/* 25 bytes */
-int usb_disk_read(unsigned port, uint32_t lba, uint32_t count,
+int usb_disk_read(unsigned port, uint64_t lba, uint32_t count,
 		uint32_t address);
 /* kbd.c : a key of a USB keyboard */
 void kbd_usage(uint8_t usage, uint8_t modifiers);
