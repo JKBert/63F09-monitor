@@ -425,9 +425,107 @@ raw_read(const struct disk *d, uint64_t lba, uint32_t count, uint32_t address)
 			: sata_transfer(d->port, 0, lba, count, address);
 }
 
+/* CRC-32 of the GPT (reflected, $EDB88320), to be started with $FFFFFFFF
+   and inverted at the end */
+static uint32_t
+crc_add(uint32_t crc, uint8_t c)
+{
+	unsigned bit;
+
+	crc ^= c;
+
+	for(bit = 0; bit < 8; bit++)
+	{
+		crc = (crc >> 1) ^ ((crc & 1) != 0 ? 0xEDB88320UL : 0);
+	}
+
+	return crc;
+}
+
+struct gpt
+{
+	uint32_t lba;			/* first sector of the entries */
+	uint32_t count;
+	uint32_t bytes;			/* of one entry */
+};
+
+/* Is the GPT of the header at the sector at sound : the CRC of the header,
+   its own address, its geometry and the CRC of the entries ? 0 : yes, g is
+   filled. The entries of a backup table stand before its header. */
+static int
+gpt_check(const struct disk *d, uint64_t at, struct gpt *g)
+{
+	const volatile uint8_t *b = (const volatile uint8_t *) BUFFER;
+	uint32_t crc = 0xFFFFFFFFUL;
+	uint32_t size;
+	uint32_t expected;
+	uint32_t entries;
+	uint32_t sectors;
+	uint32_t i;
+	uint32_t k;
+	uint32_t n;
+
+	if (raw_read(d, at, 1, BUFFER) != 0 ||
+			memcmp((const void *) BUFFER, "EFI PART", 8) != 0)
+	{
+		return -1;
+	}
+
+	size = le32(b + 12);
+
+	if (size < 92 || size > 512)
+	{
+		return -1;
+	}
+
+	for(i = 0; i < size; i++)
+	{
+		crc = crc_add(crc, (i >= 16 && i < 20) ? 0 : b[i]);
+	}
+
+	g->lba = le32(b + 72);
+	g->count = le32(b + 80);
+	g->bytes = le32(b + 84);
+	entries = le32(b + 88);
+
+	if (le32(b + 16) != ~crc
+			|| (le32(b + 24) | ((uint64_t) le32(b + 28) << 32)) != at
+			|| g->bytes < 128 || g->bytes > 512 || (512 % g->bytes) != 0
+			|| le32(b + 76) != 0 || g->count > 128)
+	{
+		return -1;
+	}
+
+	sectors = (g->count * g->bytes + 511) / 512;
+
+	if (at != 1 && (g->lba >= at || sectors > at - g->lba))
+	{
+		return -1;
+	}
+
+	expected = entries;
+	crc = 0xFFFFFFFFUL;
+
+	for(i = 0, k = 0; k < sectors; k++)
+	{
+		if (raw_read(d, (uint64_t) g->lba + k, 1, BUFFER) != 0)
+		{
+			return -1;
+		}
+
+		for(n = 0; n < 512 && i < g->count * g->bytes; n++, i++)
+		{
+			crc = crc_add(crc, b[n]);
+		}
+	}
+
+	return expected == ~crc ? 0 : -1;
+}
+
 /* The partitions of a disk : GPT, else the table of the MBR. The function is
    called for each one (number, first sector, sectors, type of the MBR or 0)
-   until it returns non zero. -1 : a GPT which cannot be read. */
+   until it returns non zero. A GPT is used only if its CRCs are right, else
+   its backup, at the last sector. -1 : neither can be used. */
 typedef int (*partition_fn)(unsigned number, uint64_t from, uint64_t sectors,
 		unsigned type, void *context);
 
@@ -440,6 +538,7 @@ partition_scan(const struct disk *d, partition_fn found, void *context)
 	uint32_t count;
 	uint32_t bytes;
 	uint32_t lba;
+	struct gpt g;
 	uint8_t type[4];
 	unsigned i;
 	unsigned j;
@@ -472,21 +571,19 @@ partition_scan(const struct disk *d, partition_fn found, void *context)
 		return 0;
 	}
 
-	if (raw_read(d, 1, 1, BUFFER) != 0 ||
-			memcmp((const void *) BUFFER, "EFI PART", 8) != 0)
+	if (gpt_check(d, 1, &g) != 0)
 	{
-		return -1;
+		if (d->sectors < 3 || gpt_check(d, d->sectors - 1, &g) != 0)
+		{
+			return -1;
+		}
+
+		print("warning: wrong GPT, its backup is used\n");
 	}
 
-	lba = le32(b + 72);
-	count = le32(b + 80);
-	bytes = le32(b + 84);
-
-	if (bytes < 128 || bytes > 512 || (512 % bytes) != 0 || le32(b + 76) != 0 ||
-			count > 128)
-	{
-		return -1;
-	}
+	lba = g.lba;
+	count = g.count;
+	bytes = g.bytes;
 
 	for(i = 0; i < count; lba++)
 	{

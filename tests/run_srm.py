@@ -81,17 +81,34 @@ class Board:
             print(self.log.decode('latin-1'))
 
 
-def disk_image(name):
-    """64 MB, GPT with two partitions of 16 and 32 MB (the checksums are not written : the console does not read them)."""
+def seal(d, at, entries):
+    """the GPT header at the sector at, its entries at the sector entries"""
+    h = bytearray(92)
+    h[0:8] = b'EFI PART'
+    struct.pack_into('<II', h, 8, 0x10000, 92)
+    struct.pack_into('<Q', h, 24, at)
+    struct.pack_into('<QIII', h, 72, entries, 128, 128, zlib.crc32(d[entries * 512:entries * 512 + 16384]))
+    struct.pack_into('<I', h, 16, zlib.crc32(h))
+    d[at * 512:at * 512 + 92] = h
+
+
+def disk_image(name, damaged=0):
+    """64 MB, GPT with two partitions of 16 and 32 MB. damaged : 1, the primary table is wrong ; 2, the backup too."""
     d = bytearray(64 << 20)
+    last_sector = len(d) // 512 - 1
     d[446 + 4] = 0xEE
-    struct.pack_into('<II', d, 446 + 8, 1, len(d) // 512 - 1)
+    struct.pack_into('<II', d, 446 + 8, 1, last_sector)
     d[510:512] = b'\x55\xaa'
-    d[512:520] = b'EFI PART'
-    struct.pack_into('<QII', d, 512 + 72, 2, 128, 128)
     for i, (first, last) in enumerate(((2048, 34815), (34816, 100351))):
         d[1024 + 128 * i] = 1
         struct.pack_into('<QQ', d, 1024 + 128 * i + 32, first, last)
+    d[(last_sector - 32) * 512:last_sector * 512] = d[1024:1024 + 16384]
+    seal(d, 1, 2)
+    seal(d, last_sector, last_sector - 32)
+    if damaged >= 1:
+        d[1024 + 40] ^= 1
+    if damaged >= 2:
+        d[last_sector * 512 + 40] ^= 1
     open(path(name), 'wb').write(d)
     return path(name)
 
@@ -99,6 +116,7 @@ def disk_image(name):
 open(path('mram.bin'), 'wb').write(b'\xff' * 0x8000)
 open(path('cd.iso'), 'wb').write(bytes(64 * 2048))
 drives = 'attach sata0 %s\nset sata2 cdrom\nattach sata2 %s\n' % (disk_image('disk.img'), path('cd.iso'))
+drives += 'attach sata1 %s\nattach sata3 %s\n' % (disk_image('wrong.img', 1), disk_image('lost.img', 2))
 
 # ------------------------------------------------------------------ the serial console
 b = Board(drives)
@@ -151,7 +169,10 @@ check('show config', 'console A, monitor 3' in out and 'companion: link up' in o
 out = b.cmd('show device')
 check('show device : the disk', re.search(r'dka0 +64 MB +SIMH 63F09 DISK', out) is not None, out)
 check('show device : its partitions', re.search(r'dka0\.0 +16 MB', out) and re.search(r'dka0\.1 +32 MB', out), out)
-check('show device : the optical drive', re.search(r'cda2 +SIMH 63F09 CDROM', out) is not None, out)
+check('a wrong GPT : its backup is used', re.search(r'dka1 [^\n]*\n[^\n]*its backup is used[^\n]*\n\s*dka1\.0 +16 MB', out), out)
+check('both GPT wrong : no partition', re.search(r'dka3 [^\n]*\n\s*bad GPT', out) and 'dka3.0' not in out, out)
+check('a partition of a wrong GPT cannot be opened', 'no such partition' in b.cmd('ls dka3.0'))
+check('show device : the optical drive',re.search(r'cda2 +SIMH 63F09 CDROM', out) is not None, out)
 out = b.cmd('monitor', b'63F09> ')
 check('monitor', 'console A waits (cont)' in out, out)
 out = b.cmd('cont')

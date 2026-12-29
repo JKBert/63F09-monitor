@@ -118,6 +118,13 @@ def gpt(name, volumes):
         d[1024 + 128 * i] = 1
         struct.pack_into('<QQ', d, 1024 + 128 * i + 32, a, z)
         d[a * 512:(z + 1) * 512] = open(v, 'rb').read()
+    h = bytearray(92)
+    h[0:8] = b'EFI PART'
+    struct.pack_into('<II', h, 8, 0x10000, 92)
+    struct.pack_into('<Q', h, 24, 1)
+    struct.pack_into('<QIII', h, 72, 2, 128, 128, zlib.crc32(d[1024:1024 + 16384]))
+    struct.pack_into('<I', h, 16, zlib.crc32(h))
+    d[512:604] = h
     return data(name, bytes(d))
 
 
