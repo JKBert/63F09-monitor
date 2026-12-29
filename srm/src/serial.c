@@ -65,7 +65,13 @@ acia0_open(void)
 	ACIA0(2) = (uint8_t) (info->bauddiv >> 8);
 	ACIA0(3) = (uint8_t) info->bauddiv;
 	ACIA0(0) = 0x15;			/* 8N1, /16, no interrupt */
-	ACIA0(8) = 0x19;
+	ACIA0(8) = 0x19;			/* FEN, both FIFOs emptied */
+	/* RTS/CTS again, as the monitor set it (settings.s) : asked for (bit 0 of the flags), and CTS active now (bit 3
+	   of the status is CTS_n) */
+	if ((info->flags & 0x01) != 0 && (ACIA0(0) & 0x08) == 0)
+	{
+		ACIA0(8) = 0x03;		/* FEN, AFE */
+	}
 }
 
 void
