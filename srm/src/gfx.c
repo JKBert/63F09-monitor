@@ -342,16 +342,35 @@ static unsigned rows;
 static unsigned column;
 static unsigned row;
 
-/* The character c in the cell (x, y). */
+/* Four pixels of a row are three words : nothing is computed for a pixel, and
+   the frame, which is far, is written by words. */
+#define ON(n, b)        (((n) & (b)) ? 0x00UL : 0xFFUL)
+#define FOUR(n)         { \
+	(ON(n, 8) * 0x010101UL) << 8 | ON(n, 4), \
+	(ON(n, 4) * 0x0101UL) << 16 | (ON(n, 2) * 0x0101UL), \
+	(ON(n, 2) << 24) | (ON(n, 1) * 0x010101UL) }
+
+static const uint32_t four[16][3] =
+{
+	FOUR(0), FOUR(1), FOUR(2), FOUR(3), FOUR(4), FOUR(5), FOUR(6), FOUR(7),
+	FOUR(8), FOUR(9), FOUR(10), FOUR(11), FOUR(12), FOUR(13), FOUR(14),
+	FOUR(15)
+};
+
+/* Two pixels, each twice : for the double size. */
+static const uint8_t twice[4] = { 0x0, 0x3, 0xC, 0xF };
+
+/* The character c in the cell (x, y). Every width is a multiple of 4, and so is
+   (MARGIN + 12 * scale * x) * 3 : a cell starts on a word. */
 static void
 cell(unsigned x, unsigned y, char c)
 {
 	volatile uint8_t *line =
 			FRAME + (uint32_t) (MARGIN + 22 * scale * y) * bpl +
 			(uint32_t) (MARGIN + 12 * scale * x) * 3;
+	uint8_t nibble[6];
 	unsigned r;
 	unsigned k;
-	unsigned i;
 	unsigned j;
 
 	if ((unsigned char) c < GALLANT_FIRST)
@@ -361,20 +380,36 @@ cell(unsigned x, unsigned y, char c)
 
 	for(r = 0; r < 22; r++)
 	{
+		/* the 12 pixels are the high bits, the left one first */
 		uint16_t bits = gallant[(unsigned char) c - GALLANT_FIRST][r];
+		uint8_t high = (uint8_t) (bits >> 8);
+		uint8_t low = (uint8_t) bits;
+
+		nibble[0] = high >> 4;
+		nibble[1] = high & 15;
+		nibble[2] = low >> 4;
+
+		if (scale == 2)
+		{
+			nibble[5] = twice[nibble[2] & 3];
+			nibble[4] = twice[nibble[2] >> 2];
+			nibble[3] = twice[nibble[1] & 3];
+			nibble[2] = twice[nibble[1] >> 2];
+			nibble[1] = twice[nibble[0] & 3];
+			nibble[0] = twice[nibble[0] >> 2];
+		}
 
 		for(j = 0; j < scale; j++, line += bpl)
 		{
-			volatile uint8_t *p = line;
+			volatile uint32_t *p = (volatile uint32_t *) line;
 
-			for(k = 0; k < 12; k++)
+			for(k = 0; k < 3 * scale; k++)
 			{
-				uint8_t v = (bits & (0x8000U >> k)) ? 0 : 0xFF;
+				const uint32_t *w = four[nibble[k]];
 
-				for(i = 0; i < 3 * scale; i++)
-				{
-					*p++ = v;
-				}
+				*p++ = w[0];
+				*p++ = w[1];
+				*p++ = w[2];
 			}
 		}
 	}
