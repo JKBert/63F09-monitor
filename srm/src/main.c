@@ -58,7 +58,7 @@ help(void)
 	{
 		{ "boot [device] [-file path] [-flags f]",
 				"load a kernel (and its modules) and start it" },
-		{ "boot ewa0|ewb0 [-file name]", "load from the network (DHCP, TFTP)" },
+		{ "boot ewa0|ega0 [-file name]", "load from the network (DHCP, TFTP)" },
 		{ "cat [device] path", "show a text file" },
 		{ "clear variable", "back to its preset value" },
 		{ "continue", "go back to the system which called halt" },

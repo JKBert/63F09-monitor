@@ -1,5 +1,5 @@
 /* ether.c : the two Ethernet controllers of the machine, polled. ewa0 : 63F62
-   of the SoC, the CPU copies the frames through its FIFOs. ewb0 : 63F63 of the
+   of the SoC, the CPU copies the frames through its FIFOs. ega0 : 63F63 of the
    companion, a master of the DDR4 with rings of descriptors.
    Copyright (C) 2026 Dr. BERTRAND Joël, Claude */
 #include "net.h"
@@ -97,7 +97,7 @@ geth_open(const uint8_t *mac)
 
 	if (link_start() != 0 || geth_rd(GETH_ID) != 0x63F63001UL)
 	{
-		print("ewb0: no Ethernet in the companion\n");
+		print("ega0: no Ethernet in the companion\n");
 		return -1;
 	}
 

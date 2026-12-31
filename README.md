@@ -16,7 +16,7 @@ it needs `set amc norchips=2`.
 | `dka0` to `dka3`, `cda0` to `cda3` | disks and CD or DVD drives on the SATA of the companion (number : the port) |
 | `dkb0` to `dkb7`, `cdb0` to `cdb7` | the same on an AHCI card under the PCIe (no PCIe switch yet) |
 | `dku0` to `dku8` | mass storages on the USB (number : the port of the hub ; 0 : on the root port) |
-| `ewa0`, `ewb0` | Ethernet of the SoC (100 Mbit/s), of the companion (1 Gbit/s) |
+| `ewa0`, `ega0` | Ethernet of the SoC (100 Mbit/s), of the companion (1 Gbit/s) |
 
 A partition is `dka0.0`. A boot keyboard on the USB works as the PS/2 one (no automatic repeat). In a halted console, the
 USB controller of the stopped system is borrowed without any reset for the keyboard and the disks, and given back at

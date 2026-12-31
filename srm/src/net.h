@@ -7,7 +7,7 @@
 
 #define FRAME_MAX       1514	/* without the CRC */
 
-/* ether.c : ewa0 the Ethernet of the SoC (63F62), ewb0 the one of the companion
+/* ether.c : ewa0 the Ethernet of the SoC (63F62), ega0 the one of the companion
    (63F63). Frames without the CRC. */
 /* 0 : done ; else a message is printed */
 int ether_open(unsigned unit, const uint8_t *mac);
@@ -19,7 +19,7 @@ unsigned ether_receive(uint8_t *frame);	/* FRAME_MAX bytes ; 0 : nothing */
 /* net.c */
 extern const struct filesystem tftp_fs;	/* the files of the server */
 
-int net_device(const char *name);	/* 1 : "ewa0" or "ewb0" */
+int net_device(const char *name);	/* 1 : "ewa0" or "ega0" */
 /* 0 : an address is there ; else a message is printed */
 int net_open(const char *device);
 void net_close(void);

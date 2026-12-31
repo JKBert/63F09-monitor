@@ -83,11 +83,11 @@ banner(void)
 			}
 
 			case 5:
-				ethernet("Ethernet SoC", 0);
+				ethernet("Ethernet ewa0", 0);
 				break;
 
 			default:
-				ethernet("Ethernet Cmp", 1);
+				ethernet("Ethernet ega0", 1);
 				break;
 		}
 	}

@@ -135,10 +135,10 @@ out = session('', ['set net_mode static', 'set net_addr 10.0.2.20', 'set net_ser
 check('nobody answers', 'no answer of 10.0.2.2' in out, out[-400:])
 
 # ------------------------------------------------------------------ the companion interface
-out = session(GETH, ['boot ewb0'], what=b'END\r\n')
+out = session(GETH, ['boot ega0'], what=b'END\r\n')
 check('boot from the companion interface', 'file kernel (the server)' in out and 'KERNEL' in out, out)
 
-out = session(GETH, ['cat ewb0 exact'])
+out = session(GETH, ['cat ega0 exact'])
 check('the rings are used several times', 'exact: 2864 bytes' in out, out[:400])
 
 print('%d checks, %d failed' % (checks, bad))

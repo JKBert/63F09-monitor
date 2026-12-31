@@ -383,7 +383,7 @@ b.stop()
 open(path('mram.bin'), 'wb').write(b'\xff' * 0x8000)
 b = Board('set twi eeprom=50\n')
 b.console()
-check('banner : memory size unknown', b'Memory size unknown' in b.log and b'Ethernet SoC not set' in b.log, repr(b.log[-300:]))
+check('banner : memory size unknown', b'Memory size unknown' in b.log and b'Ethernet ewa0 not set' in b.log, repr(b.log[-300:]))
 b.cmd('set ethaddr_cmp 02:aa:bb:cc:dd:ee')
 check('a serial number too long', 'at most' in b.cmd('set sys_serial_num 01234567890123456'))
 b.cmd('set sys_serial_num SN-63F09-0001')
@@ -407,7 +407,7 @@ check('restart restarts, the banner again', '2 x 63F09' in out or 'x 63F09 at 10
 check('banner : side of the NOR', 'console V0.1 (NOR A)' in out, repr(out[-400:]))
 check('banner : serial number', 'Serial number SN-63F09-0001' in out, repr(out[-400:]))
 check('banner : memory from the SPD', '8192 MB memory installed' in out, repr(out[-400:]))
-check('banner : the MAC address', 'Ethernet Cmp 02:AA:BB:CC:DD:EE' in out, repr(out[-400:]))
+check('banner : the MAC address', 'Ethernet ega0 02:AA:BB:CC:DD:EE' in out, repr(out[-400:]))
 b.stop()
 
 # ------------------------------------------------------------------ the banner on the screen
@@ -422,7 +422,7 @@ for name, settings, scale, shot in (('screen of 24 inches', 'set gfx monitor=192
     lines = text or []
     there = lambda what: any(l.endswith(what) for l in lines)
     check('banner, %s' % name, there('63F09 SRM console V0.1 (NOR A)') and there('Serial number SN-63F09-0001') and there('MHz, dedicated FPU')
-          and there('Ethernet SoC not set') and there('>>> _'), '\n'.join(lines))
+          and there('Ethernet ewa0 not set') and there('>>> _'), '\n'.join(lines))
 
 # ------------------------------------------------------------------ the banner : cores and FPU (register 29 of the BAC)
 for name, settings, want in (('two cores, shared FPU', 'set bac fpu=shared\n', b'2 x 63F09 at 100 MHz, shared FPU'),

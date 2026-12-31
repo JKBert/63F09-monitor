@@ -616,8 +616,8 @@ dhcp(void)
 int
 net_device(const char *name)
 {
-	return name[0] == 'e' && name[1] == 'w' && (name[2] == 'a' ||
-			name[2] == 'b') && name[3] == '0' && name[4] == '\0';
+	return name[0] == 'e' && (name[1] == 'w' || name[1] == 'g') &&
+			name[2] == 'a' && name[3] == '0' && name[4] == '\0';
 }
 
 const char *
@@ -674,7 +674,7 @@ resolve(void)
 int
 net_open(const char *device)
 {
-	unsigned unit = (device[2] == 'b');
+	unsigned unit = (device[1] == 'g');	/* 0 : ewa0, 1 : ega0 */
 	int fixed = strcmp(get_variable("net_mode"), "static") == 0;
 	const char *server = get_variable("net_server");
 	uint32_t top;
@@ -1032,8 +1032,8 @@ show_network(void)
 	for(i = 0; i < 2; i++)
 	{
 		board_mac(i, m);
-		print("ew%c0     %02x:%02x:%02x:%02x:%02x:%02x  %s\n", 'a' + i, m[0],
-				m[1], m[2], m[3], m[4], m[5],
+		print("%s     %02x:%02x:%02x:%02x:%02x:%02x  %s\n",
+				i == 0 ? "ewa0" : "ega0", m[0], m[1], m[2], m[3], m[4], m[5],
 				i == 0 ? "Ethernet SoC" : "Ethernet Cmp");
 	}
 }
