@@ -54,9 +54,13 @@ def pixels(path):
     return w, h, lambda x, y: tuple(out[y][x * bpp:x * bpp + 3])
 
 
+directories = []        # of the runs : the screenshots are read after them
+
+
 def run(images, typed, keys=b'hello', screen=''):
     """images : {offset in the NOR: file of a console} ; typed : sent when the monitor starts.  Returns output, screenshot."""
-    tmp = tempfile.mkdtemp()
+    directories.append(tempfile.TemporaryDirectory())    # removed when the script ends
+    tmp = directories[-1].name
     nor = bytearray(b'\xff' * 0x100000)
     for off, img in images.items():
         nor[off:off + len(img)] = img

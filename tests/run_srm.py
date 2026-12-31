@@ -11,7 +11,8 @@ ROOT = os.path.dirname(HERE)
 SIM = os.environ.get('M63F09') or os.path.expanduser('~/cvs/gcc/github/simh/BIN/m63f09')
 MON = os.environ.get('MONITOR') or os.path.join(ROOT, 'build', 'monitor.elf')
 verbose = '-v' in sys.argv
-tmp = tempfile.mkdtemp()
+tmp_dir = tempfile.TemporaryDirectory()         # removed when the script ends
+tmp = tmp_dir.name
 bad = checks = 0
 
 

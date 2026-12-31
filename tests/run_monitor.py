@@ -11,7 +11,8 @@ SIM = os.environ.get('M63F09') or os.path.expanduser('~/cvs/gcc/github/simh/BIN/
 BIN = os.path.expanduser('~/cvs/gcc/build/bin')
 MON = os.path.join(ROOT, 'build', 'monitor.elf')
 verbose = '-v' in sys.argv
-tmp = tempfile.mkdtemp()
+tmp_dir = tempfile.TemporaryDirectory()         # removed when the script ends
+tmp = tmp_dir.name
 
 svc = os.path.join(tmp, 'svc.elf')
 for cmd in ([BIN + '/m6809-unknown-elf-as', '-m63f09', HERE + '/svc.s', '-o', tmp + '/svc.o'],

@@ -13,7 +13,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 BIN = os.environ.get('BIN') or os.path.expanduser('~/cvs/gcc/build/bin')
 EMU = os.environ.get('SOC63F09') or os.path.expanduser('~/cvs/gcc/github/63F09-emulator/build/soc63f09')
-tmp = tempfile.mkdtemp()
+tmp_dir = tempfile.TemporaryDirectory()         # removed when the script ends
+tmp = tmp_dir.name
 sock, nor = tmp + '/a0.sock', tmp + '/nor.bin'
 
 # the test console in the first chip

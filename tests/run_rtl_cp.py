@@ -9,7 +9,8 @@ import os, re, select, socket, struct, subprocess, sys, tempfile, time, zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 EMU = os.environ.get('SOC63F09') or os.path.expanduser('~/cvs/gcc/github/63F09-emulator/build/soc63f09')
-tmp = tempfile.mkdtemp()
+tmp_dir = tempfile.TemporaryDirectory()         # removed when the script ends
+tmp = tmp_dir.name
 verbose = '-v' in sys.argv
 s0, s1 = tmp + '/a0.sock', tmp + '/a1.sock'
 emu = subprocess.Popen([EMU, '--ncpus', '1', '--ticks', '0', '--ext', '0xF00000000:0x100000', '--elf', ROOT + '/build/monitor.elf',

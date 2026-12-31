@@ -27,7 +27,8 @@ def check(name, ok, more=''):
 
 class Board:
     def __init__(self, images, load=()):
-        self.tmp = tempfile.mkdtemp()
+        self.directory = tempfile.TemporaryDirectory()  # removed with the board
+        self.tmp = self.directory.name
         nor = bytearray(b'\xff' * 0x100000)
         for off, img in images.items():
             nor[off:off + len(img)] = img
@@ -117,7 +118,8 @@ check('the console still goes on', b.expect(b'xyz', 30), repr(b.log[-200:]))
 b.stop()
 
 # a program in RAM : registers and vectors
-tmp = tempfile.mkdtemp()
+tmp_dir = tempfile.TemporaryDirectory()         # removed when the script ends
+tmp = tmp_dir.name
 elf = os.path.join(tmp, 'ret.elf')
 for c in ([BIN + '/m6809-unknown-elf-as', '-m63f09', HERE + '/ret.s', '-o', tmp + '/ret.o'],
           [BIN + '/m6809-unknown-elf-ld', '-m', 'm6809soc', '-T', HERE + '/ram.ld', tmp + '/ret.o', '-o', elf]):

@@ -9,7 +9,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 SIM = os.environ.get('M63F09') or os.path.expanduser('~/cvs/gcc/github/simh/BIN/m63f09')
 MON = os.path.join(ROOT, 'build', 'monitor.elf')
-tmp = tempfile.mkdtemp()
+tmp_dir = tempfile.TemporaryDirectory()         # removed when the script ends
+tmp = tmp_dir.name
 MRAM = os.path.join(tmp, 'mram.bin')
 NOR = os.path.join(tmp, 'nor.bin')
 bad = checks = 0
